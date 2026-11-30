@@ -19,6 +19,10 @@ import { THEMES, type TocRow } from '../../types'
 const PAGE = 150
 const ROW_EST = 37
 
+/* 章内连读：正文是一叠已装载章节（打开=当前章，滚动近底自动向下追加），
+   阅读到章尾继续下滑即无缝续读下一章；进度取视口顶端所在章的章内比例。 */
+type LoadedCh = { idx: number; title: string; paras: string[] }
+
 export default function Reader(): React.JSX.Element | null {
   const { id } = useLocalSearchParams<{ id: string }>()
   const bookId = Number(id)
@@ -31,8 +35,7 @@ export default function Reader(): React.JSX.Element | null {
   const [author, setAuthor] = useState('')
   const [toc, setToc] = useState<TocRow[]>([])
   const [chIdx, setChIdx] = useState(0)
-  const [chTitle, setChTitle] = useState('')
-  const [paras, setParas] = useState<string[]>([])
+  const [loaded, setLoaded] = useState<LoadedCh[]>([])
   const [pct, setPct] = useState(0)
   const [pop, setPop] = useState(false)
   const [tocOpen, setTocOpen] = useState(false)
@@ -48,8 +51,10 @@ export default function Reader(): React.JSX.Element | null {
      scrollTo(0) 触发的迟到滚动事件若用旧闭包会把上一章写回进度表 */
   const chRef = useRef({ idx: 0, title: '' })
   const pendingSave = useRef(false)
-  const restoredFor = useRef<number | null>(null)
-  const initialPct = useRef<number | null>(null)
+  /* 各章块在滚动内容里的 y/高度（onLayout 回填，不触发渲染） */
+  const blockYs = useRef<Record<number, { y: number; h: number }>>({})
+  /* 连读追加防重入 */
+  const appending = useRef(false)
 
   const flush = useCallback(
     (idx: number, p: number, label: string): void => {
@@ -68,7 +73,7 @@ export default function Reader(): React.JSX.Element | null {
     []
   )
 
-  /* 打开书：读元数据 + 恢复章节 + 读目录排序偏好 */
+  /* 打开书：读元数据 + 恢复章节 + 读目录排序偏好 + 装载首个章块 */
   useEffect(() => {
     let alive = true
     void (async () => {
@@ -80,10 +85,19 @@ export default function Reader(): React.JSX.Element | null {
       if (!alive) return
       setToc(rows)
       const start = Math.min(Math.max(b.current_chapter, 0), Math.max(rows.length - 1, 0))
-      initialPct.current = b.progress > 0 ? b.progress : null
       chRef.current = { idx: start, title: b.chapter_label }
       setChIdx(start)
       note(start, b.progress, b.chapter_label)
+      const row = rows.length > 0 ? await getChapter(db, bookId, start) : null
+      if (!alive) return
+      blockYs.current = {}
+      setLoaded([
+        {
+          idx: start,
+          title: row?.title ?? rows[start]?.title ?? '',
+          paras: dropJunkLines((row?.content ?? '').split('\n').filter((p: string) => p.trim().length > 0))
+        }
+      ])
       const d = await getSetting(db, 'toc_desc')
       if (alive && d === '1') setTocDesc(true)
     })()
@@ -99,45 +113,68 @@ export default function Reader(): React.JSX.Element | null {
     }
   }, [flush])
 
+  /* 装载单个章块（跳章/连读追加共用） */
+  const loadBlock = useCallback(
+    (idx: number): Promise<LoadedCh> =>
+      getChapter(db, bookId, idx).then(
+        (r): LoadedCh => ({
+          idx,
+          title: r?.title ?? toc[idx]?.title ?? '',
+          paras: dropJunkLines((r?.content ?? '').split('\n').filter((p: string) => p.trim().length > 0))
+        })
+      ),
+    [db, bookId, toc]
+  )
+
   const goChapter = useCallback(
     (idx: number): void => {
       if (idx < 0 || idx >= toc.length) return
-      restoredFor.current = null
-      initialPct.current = 0
       const label = toc[idx]?.title ?? ''
+      chRef.current = { idx, title: label }
       chRef.current = { idx, title: label }
       setChIdx(idx)
       note(idx, 0, label)
+      blockYs.current = {}
+      setLoaded([])
+      void loadBlock(idx).then((blk) => setLoaded([blk]))
       scrollRef.current?.scrollTo({ y: 0, animated: false })
     },
-    [toc, note]
+    [toc, note, loadBlock]
   )
 
-  /* 载入章节正文 */
-  useEffect(() => {
-    let alive = true
-    void (async () => {
-      const row = toc.length > 0 ? await getChapter(db, bookId, chIdx) : null
-      if (!alive) return
-      chRef.current = { idx: chIdx, title: row?.title ?? '' }
-      setChTitle(row?.title ?? '')
-      setParas(dropJunkLines((row?.content ?? '').split('\n').filter((p) => p.trim().length > 0)))
-    })()
-    return () => {
-      alive = false
-    }
-  }, [db, bookId, chIdx, toc.length])
-
-  /* 章内滚动 → 进度（节流 800ms 落库；章节取即时 ref，防迟到事件串章） */
+  /* 滚动 → 进度 + 章尾连读追加（节流 800ms 落库；章节取即时 ref，防迟到事件串章）
+     进度取「视口顶端所在章块」的章内比例；离内容底 <500px 时预取下一章续读。 */
   const onScroll = useCallback(
     (e: { nativeEvent: { contentOffset: { y: number }; contentSize: { height: number }; layoutMeasurement: { height: number } } }): void => {
       const { y } = e.nativeEvent.contentOffset
-      const max = Math.max(1, e.nativeEvent.contentSize.height - e.nativeEvent.layoutMeasurement.height)
-      const p = Math.min(100, Math.max(0, Math.round((y / max) * 100)))
+      const vh = e.nativeEvent.layoutMeasurement.height
+      const ch = e.nativeEvent.contentSize.height
+      let act: LoadedCh | undefined = loaded[0]
+      for (const b of loaded) {
+        const L = blockYs.current[b.idx]
+        if (L && L.y <= y + 64) act = b
+      }
+      if (!act) return
+      const L = blockYs.current[act.idx]
+      const p = L
+        ? Math.min(100, Math.max(0, Math.round(((y - L.y) / Math.max(1, L.h - vh)) * 100)))
+        : 0
       setPct(p)
-      note(chRef.current.idx, p, chRef.current.title)
+      if (act.idx !== chIdx) setChIdx(act.idx)
+      chRef.current = { idx: act.idx, title: act.title }
+      note(act.idx, p, act.title)
+      /* 章尾连读：近底且还有下一章 → 追加装载 */
+      const tail = loaded[loaded.length - 1]
+      if (tail && ch - (y + vh) < 500 && tail.idx < toc.length - 1 && !appending.current) {
+        appending.current = true
+        void loadBlock(tail.idx + 1)
+          .then((blk) => setLoaded((s) => (s.some((x) => x.idx === blk.idx) ? s : [...s, blk])))
+          .finally(() => {
+            appending.current = false
+          })
+      }
     },
-    [note]
+    [loaded, toc.length, chIdx, note, loadBlock]
   )
 
   useEffect(() => {
@@ -227,76 +264,101 @@ export default function Reader(): React.JSX.Element | null {
         </Pressable>
       </View>
 
-      {/* 正文 */}
+      {/* 正文：一叠章块（滚动近底自动续下一章） */}
       <ScrollView
         ref={scrollRef}
         onScroll={onScroll}
         scrollEventThrottle={120}
         contentContainerStyle={{ paddingHorizontal: 22, paddingVertical: 24 }}
-        onContentSizeChange={() => {
-          /* 进度恢复：章内容定型且本章未恢复过时滚到比例位置 */
-          if (restoredFor.current === chIdx) return
-          restoredFor.current = chIdx
-          const p = initialPct.current
-          if (p !== null && p > 0) {
-            scrollRef.current?.scrollTo({ y: 0, animated: false })
-          }
-        }}
       >
-        <Text
-          style={{
-            color: t.ink,
-            fontSize: 20,
-            fontWeight: '600',
-            textAlign: 'center',
-            marginBottom: 22
-          }}
-        >
-          {chTitle}
-        </Text>
-        {paras.map((p, i) => (
-          <Text
-            key={i}
-            style={{
-              color: t.ink,
-              fontSize: size,
-              lineHeight: Math.round(size * lh),
-              marginBottom: size * 0.9,
-              textAlign: 'justify'
+        {loaded.map((b, bi) => (
+          <View
+            key={b.idx}
+            onLayout={(e) => {
+              blockYs.current[b.idx] = { y: e.nativeEvent.layout.y, h: e.nativeEvent.layout.height }
             }}
           >
-            {p}
-          </Text>
+            <Text
+              style={{
+                color: t.ink,
+                fontSize: bi === 0 ? 20 : 16,
+                fontWeight: '600',
+                textAlign: 'center',
+                marginTop: bi === 0 ? 0 : 34,
+                marginBottom: bi === 0 ? 22 : 16
+              }}
+            >
+              {b.title}
+            </Text>
+            {b.paras.map((p, i) => (
+              <Text
+                key={i}
+                style={{
+                  color: t.ink,
+                  fontSize: size,
+                  lineHeight: Math.round(size * lh),
+                  marginBottom: size * 0.9,
+                  textAlign: 'justify'
+                }}
+              >
+                {p}
+              </Text>
+            ))}
+          </View>
         ))}
-        {/* 章末导航 */}
+        {/* 章末导航：44px 胶囊大按钮（整块可点），中间计数 */}
         <View
           style={{
             flexDirection: 'row',
             alignItems: 'center',
-            justifyContent: 'space-between',
+            gap: 10,
             borderTopWidth: 1,
             borderTopColor: t.line,
-            marginTop: 16,
-            paddingTop: 14,
-            paddingBottom: 8
+            marginTop: 18,
+            paddingTop: 16,
+            paddingBottom: 10
           }}
         >
           <Pressable
-            disabled={chIdx <= 0}
-            onPress={() => goChapter(chIdx - 1)}
-            style={{ paddingHorizontal: 10, paddingVertical: 6, opacity: chIdx <= 0 ? 0.35 : 1 }}
+            accessibilityLabel="上一章"
+            disabled={loaded.length === 0 || loaded[0].idx <= 0}
+            onPress={() => goChapter((loaded[0]?.idx ?? 0) - 1)}
+            style={{
+              flex: 1,
+              minHeight: 44,
+              borderRadius: 22,
+              backgroundColor: t.surface2,
+              borderWidth: 1,
+              borderColor: t.lineStrong,
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: loaded.length === 0 || loaded[0].idx <= 0 ? 0.35 : 1
+            }}
           >
-            <Text style={{ color: t.seal, fontSize: 14 }}>上一章</Text>
+            <Text style={{ color: t.seal, fontSize: 15 }}>上一章</Text>
           </Pressable>
-          <Text style={{ color: t.muted, fontSize: 12 }}>
-            {chIdx + 1} / {toc.length}
-          </Text>
+          <View style={{ width: 58, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ color: t.muted, fontSize: 12 }}>
+              {(loaded[loaded.length - 1]?.idx ?? 0) + 1} / {toc.length}
+            </Text>
+          </View>
           <Pressable
-            disabled={chIdx >= toc.length - 1}
-            onPress={() => goChapter(chIdx + 1)}
-            style={{ paddingHorizontal: 10, paddingVertical: 6, opacity: chIdx >= toc.length - 1 ? 0.35 : 1 }}
+            accessibilityLabel="下一章"
+            disabled={loaded.length === 0 || (loaded[loaded.length - 1]?.idx ?? 0) >= toc.length - 1}
+            onPress={() => goChapter((loaded[loaded.length - 1]?.idx ?? 0) + 1)}
+            style={{
+              flex: 1,
+              minHeight: 44,
+              borderRadius: 22,
+              backgroundColor: t.sealSoft,
+              borderWidth: 1,
+              borderColor: t.seal,
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: loaded.length === 0 || (loaded[loaded.length - 1]?.idx ?? 0) >= toc.length - 1 ? 0.35 : 1
+            }}
           >
-            <Text style={{ color: t.seal, fontSize: 14 }}>下一章</Text>
+            <Text style={{ color: t.seal, fontSize: 15 }}>下一章</Text>
           </Pressable>
         </View>
       </ScrollView>
