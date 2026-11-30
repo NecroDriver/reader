@@ -75,10 +75,12 @@ function mockNovelSeed(): MockChapter[] {
   for (let i = 1; i <= 11; i++) {
     // 第2章：正文首行完整重复章题（元始法则式）；第3章：首行剥掉「第X章」前缀只重复正题
     const dupTitle = i === 2 ? [`第${i}章 试验场的清晨`] : i === 3 ? ['试验场的清晨'] : []
+    // 第4章：夹一行站点推广+乱码问号串（青山式，「渲染层推广行过滤」用例）
+    const promo = i === 4 ? ['(请记住 超好用，??????????????????????????????等你读 网站，观看最快的章节更新)'] : []
     out.push({
       idx: i,
       title: `第${i}章 试验场的清晨`,
-      content: [...dupTitle, ...Array.from({ length: 8 }, (_, k) => `第${i}章第${k + 1}段：少年推开木门，纸页在风里翻动，墨香混着晨雾涌进来。`)].join('\n'),
+      content: [...dupTitle, ...promo, ...Array.from({ length: 8 }, (_, k) => `第${i}章第${k + 1}段：少年推开木门，纸页在风里翻动，墨香混着晨雾涌进来。`)].join('\n'),
       deleted: false,
       dup: false
     })

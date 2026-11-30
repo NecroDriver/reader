@@ -29,3 +29,11 @@ export async function decodeTextFile(file: File): Promise<string> {
     return new TextDecoder('gb18030').decode(buf)
   }
 }
+
+/** 站点推广/杂讯行（与主进程 novel.ts JUNK_LINE_RE 同规则；渲染层过滤历史库存量数据） */
+const JUNK_LINE_RE = /^(?:\(?\s*本章完\s*\)?|（\s*本章完\s*）|最快更新.*|\d{4}-\d{2}-\d{2}\s*(?:作者|更新)[:：]?.*|请记住.*(?:网站|更新|小说)|超好用|观看最快的章节更新|.*[?？]{6,}.*)$/
+
+/** 过滤站点推广行：历史章已入库的数据无需重抓即可干净展示 */
+export function dropJunkLines(paras: string[]): string[] {
+  return paras.filter((p) => p.length > 0 && !JUNK_LINE_RE.test(p))
+}

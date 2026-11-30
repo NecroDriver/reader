@@ -399,9 +399,9 @@ button { font-family: inherit; color: inherit; }
 /* pdf：canvas 逐页渲染 */
 .pdf-wrap { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; display: flex; flex-direction: column; align-items: center; padding: var(--sp-5) var(--sp-4) var(--sp-6); gap: var(--sp-4); }
 .pdf-canvas { box-shadow: 0 2px 8px rgba(33, 27, 18, .14); background: #fff; max-width: none; }
-.pdf-nav { width: 100%; max-width: 720px; }
+.pdf-nav { width: 100%; max-width: clamp(680px, 66vw, 1120px); }
 .reader-page {
-  max-width: 720px; margin: 0 auto;
+  max-width: clamp(680px, 66vw, 1120px); margin: 0 auto;
   padding: var(--sp-7) var(--sp-6) var(--sp-8);
 }
 .ch-title {

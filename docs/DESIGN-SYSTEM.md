@@ -37,7 +37,7 @@ E-Ink / Paper × 中文书卷气：纸底、墨字、朱砂点缀；锐利、少
 
 - **视图头部** `.view-head`：eyebrow（拉丁小字 seal 色 .32em）→ `h1`（衬线 30px）→ `.stats`（12.5px muted）；距下方内容 `--sp-5`。
 - **内容宽度上限**（居中或左对齐皆可，但不得超）：
-  - 阅读正文 `.reader-page` / PDF 导航：**720px**
+  - 阅读正文 `.reader-page` / PDF 导航：**`clamp(680px, 66vw, 1120px)`**——随窗口拉伸动态增长，上限保住行长可读性（2026-11-30 m16486 用户要求拉伸自适应）
   - 设置 `.settings-groups`：**640px**
   - 独占表单卡：**860px**
   - 书源页双栏 `grid-template-columns: minmax(320px, 400px) minmax(0, 1fr)`，gap `--sp-4`；≤1120px 退化单栏

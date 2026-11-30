@@ -10,6 +10,7 @@ import {
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { LH_CHOICES, MAX_SIZE, MIN_SIZE, usePrefs } from '../../theme'
+import { dropJunkLines } from '../../chapterText'
 import { getBook, getChapter, getSetting, getToc, saveProgress, setSetting } from '../../db'
 import { THEMES, type TocRow } from '../../types'
 
@@ -120,7 +121,7 @@ export default function Reader(): React.JSX.Element | null {
       if (!alive) return
       chRef.current = { idx: chIdx, title: row?.title ?? '' }
       setChTitle(row?.title ?? '')
-      setParas((row?.content ?? '').split('\n').filter((p) => p.trim().length > 0))
+      setParas(dropJunkLines((row?.content ?? '').split('\n').filter((p) => p.trim().length > 0)))
     })()
     return () => {
       alive = false

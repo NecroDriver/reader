@@ -56,7 +56,7 @@ export async function listShelf(db: SQLiteDatabase): Promise<BookRow[]> {
     `SELECT id, title, author, format, cover_idx, cover_path, cover_url, progress, chapter_label,
             total_chapters, current_chapter, sort_at
        FROM books
-      ORDER BY sort_at DESC, id DESC`
+      ORDER BY last_read_at DESC, sort_at DESC, id DESC`
   )
 }
 

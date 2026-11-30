@@ -409,7 +409,7 @@ export async function fetchChapterParagraphs(url: string, chapterUrls?: Set<stri
 }
 
 /** 单页 HTML → 正文段落（Readability → br/块级转行 → 段落清洗） */
-const JUNK_LINE_RE = /^(?:\(?\s*本章完\s*\)?|（\s*本章完\s*）|最快更新.*|\d{4}-\d{2}-\d{2}\s*(?:作者|更新)[:：]?.*)$/
+const JUNK_LINE_RE = /^(?:\(?\s*本章完\s*\)?|（\s*本章完\s*）|最快更新.*|\d{4}-\d{2}-\d{2}\s*(?:作者|更新)[:：]?.*|请记住.*(?:网站|更新|小说)|超好用|观看最快的章节更新|.*[?？]{6,}.*)$/
 function extractParagraphs(html: string): string[] {
   const { document } = parseHTML(html)
   let inner = ''

@@ -282,7 +282,7 @@ export function getShelf(): Shelf {
     .prepare("SELECT value FROM settings WHERE key = 'last_sync_at'")
     .get() as { value: string } | undefined
   return {
-    books: d.prepare('SELECT * FROM books ORDER BY sort_at DESC').all() as BookRow[],
+    books: d.prepare('SELECT * FROM books ORDER BY last_read_at DESC, sort_at DESC').all() as BookRow[],
     last_sync_at: sync?.value ?? '—'
   }
 }

@@ -3,7 +3,7 @@ import { marked } from 'marked'
 import EpubContent, { type EpubTocItem, type EpubApi } from './EpubContent'
 import PdfContent from './PdfContent'
 import TocDrawer from './TocDrawer'
-import { dropTitlePara } from './chapterText'
+import { dropJunkLines, dropTitlePara } from './chapterText'
 import type { NovelJobState, OpenedBook } from './types'
 
 type Theme = 'paper' | 'sepia' | 'green' | 'ink'
@@ -77,8 +77,9 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
       } else {
         setHtml(null)
         // 站点正文第一行常重复章题：渲染时统一去重（历史库数据同样生效，无需重抓）
+        // 站点推广行（请记住…网站/超好用 等）同样渲染期过滤，存量章免重抓
         const title = book.toc.find((t) => t.idx === chIdx)?.title ?? ''
-        setParas(dropTitlePara(title, ch.content.split('\n')))
+        setParas(dropJunkLines(dropTitlePara(title, ch.content.split('\n'))))
       }
       // 章切换后恢复滚动：同章用 pct，新章置顶（双 rAF 等待 React 提交与布局）
       requestAnimationFrame(() =>
