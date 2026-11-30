@@ -38,6 +38,8 @@ export default function Reader(): React.JSX.Element | null {
   const [loaded, setLoaded] = useState<LoadedCh[]>([])
   const [pct, setPct] = useState(0)
   const [pop, setPop] = useState(false)
+  /* 控制层：点正文呼出（遮罩+顶栏+底部快捷面板），再点正文/点遮罩收起 */
+  const [overlay, setOverlay] = useState(false)
   const [tocOpen, setTocOpen] = useState(false)
   /* 目录：倒序开关（持久 settings 表）+ 已渲染窗口 [tocStart, tocStart+tocLimit) */
   const [tocDesc, setTocDesc] = useState(false)
@@ -130,7 +132,6 @@ export default function Reader(): React.JSX.Element | null {
     (idx: number): void => {
       if (idx < 0 || idx >= toc.length) return
       const label = toc[idx]?.title ?? ''
-      chRef.current = { idx, title: label }
       chRef.current = { idx, title: label }
       setChIdx(idx)
       note(idx, 0, label)
@@ -233,45 +234,18 @@ export default function Reader(): React.JSX.Element | null {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      {/* 顶栏 */}
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          paddingHorizontal: 12,
-          paddingVertical: 8,
-          borderBottomWidth: 1,
-          borderBottomColor: t.line,
-          gap: 8
-        }}
-      >
-        <Pressable accessibilityLabel="返回书架" onPress={() => router.back()} hitSlop={8}>
-          <Text style={{ color: t.seal, fontSize: 15 }}>←</Text>
-        </Pressable>
-        <View style={{ flex: 1 }}>
-          {/* 顶栏第一行=视口所在章的章题（滚动联动），第二行=书名+位置+进度 */}
-          <Text numberOfLines={1} style={{ color: t.ink, fontSize: 15, fontWeight: '600' }}>
-            {loaded.find((b) => b.idx === chIdx)?.title ?? toc[chIdx]?.title ?? title}
-          </Text>
-          <Text numberOfLines={1} style={{ color: t.muted, fontSize: 11 }}>
-            {title} · {chIdx + 1}/{toc.length} · {pct}%
-          </Text>
-        </View>
-        <Pressable accessibilityLabel="目录" onPress={openToc} hitSlop={8}>
-          <Text style={{ color: t.ink2, fontSize: 13 }}>目录</Text>
-        </Pressable>
-        <Pressable accessibilityLabel="排版" onPress={() => setPop((v) => !v)} hitSlop={8}>
-          <Text style={{ color: t.ink2, fontSize: 15 }}>Aa</Text>
-        </Pressable>
-      </View>
-
-      {/* 正文：一叠章块（滚动近底自动续下一章） */}
+      {/* 正文：一叠章块（滚动近底自动续下一章）。沉浸式阅读：顶/底栏平时隐藏，点正文呼出控制层 */}
       <ScrollView
         ref={scrollRef}
         onScroll={onScroll}
         scrollEventThrottle={120}
-        contentContainerStyle={{ paddingHorizontal: 22, paddingVertical: 24 }}
+        contentContainerStyle={{
+          paddingHorizontal: 22,
+          paddingTop: insets.top + 16,
+          paddingBottom: insets.bottom + 28
+        }}
       >
+        <Pressable onPress={() => setOverlay((v) => !v)} style={{}} accessible={false} focusable={false}>
         {loaded.map((b, bi) => (
           <View
             key={b.idx}
@@ -362,31 +336,163 @@ export default function Reader(): React.JSX.Element | null {
             <Text style={{ color: t.seal, fontSize: 15 }}>下一章</Text>
           </Pressable>
         </View>
+        </Pressable>
       </ScrollView>
 
-      {/* 排版弹层：点击面板外任意处关闭 */}
-      {pop ? (
+      {/* 控制层：遮罩 + 顶栏 + 底部快捷面板（上一章/下一章 + 目录/排版） */}
+      {overlay ? (
         <>
           <Pressable
-            accessibilityLabel="关闭排版面板"
-            onPress={() => setPop(false)}
-            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+            accessibilityLabel="收起控制层"
+            onPress={() => {
+              setOverlay(false)
+              setPop(false)
+            }}
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,.32)' }}
           />
+          {/* 顶栏（呼出态）：返回 + 章题（滚动联动）+ 书名·位置·进度 */}
           <View
             style={{
               position: 'absolute',
-              top: 48,
-              right: 12,
+              top: 0,
+              left: 0,
+              right: 0,
               backgroundColor: t.surface,
-              borderRadius: 8,
-              borderWidth: 1,
-              borderColor: t.line,
-              padding: 14,
-              width: 230,
-              gap: 12,
-              elevation: 6
+              borderBottomWidth: 1,
+              borderBottomColor: t.line,
+              paddingTop: insets.top + 6,
+              paddingBottom: 8,
+              paddingHorizontal: 12,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8
             }}
           >
+            <Pressable accessibilityLabel="返回书架" onPress={() => router.back()} hitSlop={8}>
+              <Text style={{ color: t.seal, fontSize: 15 }}>←</Text>
+            </Pressable>
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={1} style={{ color: t.ink, fontSize: 15, fontWeight: '600' }}>
+                {loaded.find((b) => b.idx === chIdx)?.title ?? toc[chIdx]?.title ?? title}
+              </Text>
+              <Text numberOfLines={1} style={{ color: t.muted, fontSize: 11 }}>
+                {title} · {chIdx + 1}/{toc.length} · {pct}%
+              </Text>
+            </View>
+          </View>
+          {/* 底部快捷面板：上一章/下一章 44px 胶囊 + 目录/排版 */}
+          <View
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: t.surface,
+              borderTopWidth: 1,
+              borderTopColor: t.line,
+              paddingTop: 10,
+              paddingBottom: insets.bottom + 8,
+              paddingHorizontal: 16
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+              <Pressable
+                accessibilityLabel="上一章"
+                disabled={chIdx <= 0}
+                onPress={() => goChapter(chIdx - 1)}
+                style={{
+                  flex: 1,
+                  minHeight: 44,
+                  borderRadius: 22,
+                  backgroundColor: t.surface2,
+                  borderWidth: 1,
+                  borderColor: t.lineStrong,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: chIdx <= 0 ? 0.35 : 1
+                }}
+              >
+                <Text style={{ color: t.seal, fontSize: 15 }}>上一章</Text>
+              </Pressable>
+              <View style={{ width: 58, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: t.muted, fontSize: 12 }}>
+                  {chIdx + 1} / {toc.length}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityLabel="下一章"
+                disabled={chIdx >= toc.length - 1}
+                onPress={() => goChapter(chIdx + 1)}
+                style={{
+                  flex: 1,
+                  minHeight: 44,
+                  borderRadius: 22,
+                  backgroundColor: t.sealSoft,
+                  borderWidth: 1,
+                  borderColor: t.seal,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: chIdx >= toc.length - 1 ? 0.35 : 1
+                }}
+              >
+                <Text style={{ color: t.seal, fontSize: 15 }}>下一章</Text>
+              </Pressable>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Pressable
+                accessibilityLabel="目录"
+                onPress={openToc}
+                style={{
+                  flex: 1,
+                  minHeight: 44,
+                  borderRadius: 10,
+                  backgroundColor: t.surface2,
+                  borderWidth: 1,
+                  borderColor: t.lineStrong,
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <Text style={{ color: t.ink2, fontSize: 14 }}>目录</Text>
+              </Pressable>
+              <Pressable
+                accessibilityLabel="排版"
+                onPress={() => setPop((v) => !v)}
+                style={{
+                  flex: 1,
+                  minHeight: 44,
+                  borderRadius: 10,
+                  backgroundColor: t.surface2,
+                  borderWidth: 1,
+                  borderColor: t.lineStrong,
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <Text style={{ color: t.ink2, fontSize: 14 }}>排版</Text>
+              </Pressable>
+            </View>
+          </View>
+        </>
+      ) : null}
+
+      {/* 排版弹层：控制层呼出后，从底部面板上方展开 */}
+      {overlay && pop ? (
+        <View
+          style={{
+            position: 'absolute',
+            left: 12,
+            right: 12,
+            bottom: insets.bottom + 128,
+            backgroundColor: t.surface,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: t.line,
+            padding: 14,
+            gap: 12,
+            elevation: 6
+          }}
+        >
           <Text style={{ color: t.muted, fontSize: 11, letterSpacing: 1 }}>主题</Text>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             {(Object.keys(THEMES) as (keyof typeof THEMES)[]).map((k) => (
@@ -452,8 +558,7 @@ export default function Reader(): React.JSX.Element | null {
               ))}
             </View>
           </View>
-          </View>
-        </>
+        </View>
       ) : null}
 
       {/* 目录抽屉（对标竞品）：宽面板 + 安全区头部（书名/作者/关闭）+ 工具行 + 章节行带字数 */}
