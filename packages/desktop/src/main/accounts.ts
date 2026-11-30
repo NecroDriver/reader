@@ -8,10 +8,10 @@
  *   仅可浏览与阅读，云同步/添加小说/更新全部等大部分功能受限并引导注册。
  * - MOZHI_DATA_DIR 环境变量存在时完全绕过账号体系（自动化测试用）。
  */
-import { app, safeStorage } from 'electron'
+import { app } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { defaultDataDir } from './bootstrap'
 import { setSeedPolicy, closeDb } from './db'
 
@@ -28,6 +28,8 @@ export interface AccountRecord {
   /** 本地口令（scrypt 哈希，base64）；无则可直接进入 */
   passwordHash: string | null
   salt: string | null
+  /** 「记住我」票据的 SHA-256（base64）；登录成功且勾选记住我时写入 */
+  rememberTicket: string | null
   /** 新建账号尚未初始化过库（首次打开时跳过演示种子） */
   fresh: boolean
 }
@@ -51,7 +53,11 @@ function readRegistry(): Registry {
     let text = readFileSync(registryPath(), 'utf-8')
     if (text.charCodeAt(0) === 0xfeff) text = text.slice(1) /* 剥 BOM（PowerShell 写入习惯） */
     const parsed = JSON.parse(text) as Registry
-    if (Array.isArray(parsed.accounts)) return parsed
+    /* 旧注册表没有 rememberTicket 字段：归一化补 null */
+    if (Array.isArray(parsed.accounts)) {
+      parsed.accounts = parsed.accounts.map((a) => ({ ...a, rememberTicket: a.rememberTicket ?? null }))
+      return parsed
+    }
   } catch {
     /* 首次或损坏 → 空注册表（不再自动创建「主账号」） */
   }
@@ -101,38 +107,41 @@ export function getActiveAccount(): AccountRecord | null {
   return r.accounts.find((a) => a.id === r.activeId) ?? null
 }
 
-/** 启动期判定：env 直通 / 自动进入（无口令，或本机留有「记住我」凭据）/ 登录页 */
+/** 启动期判定：env 直通 / 自动进入（无口令，或本机留有「记住我」票据）/ 登录页 */
 export function startupSession():
   | { mode: 'env' }
   | { mode: 'login' }
-  | { mode: 'auto'; account: AccountRecord; rememberedPassword: string | null } {
+  | { mode: 'auto'; account: AccountRecord; autoTicket: boolean } {
   if (hasEnvOverride()) return { mode: 'env' }
   const active = getActiveAccount()
   if (!active) return { mode: 'login' }
-  if (!active.passwordHash) return { mode: 'auto', account: active, rememberedPassword: null }
-  const remembered = readRemember(active.id)
-  if (remembered !== null) return { mode: 'auto', account: active, rememberedPassword: remembered }
+  if (!active.passwordHash) return { mode: 'auto', account: active, autoTicket: false }
+  if (verifyRememberTicket(active.id)) return { mode: 'auto', account: active, autoTicket: true }
   return { mode: 'login' }
 }
 
-/* ---------- 「记住我」：本机留一份可撤销的自动登录凭据 ----------
-   文件放基座/accounts/<id>.remember（不进账号数据目录，不随自定义目录/快照走）；
-   safeStorage（Windows DPAPI）可用则加密，否则明文并尽力而为。退出登录即删除。 */
+/* ---------- 「记住我」：本机留一份可撤销的自动登录票据 ----------
+    票据 = 32 字节随机数，明文放 基座/accounts/<id>.remember（不进账号数据目录，不随快照走），
+    其 SHA-256 哈希存注册表 rememberTicket。启动时文件票据哈希与注册表一致即自动进入。
+    不用 safeStorage 的原因（2026-11-30 实测定位）：Windows 上 safeStorage 的 v10 密钥存在
+    当前 userData 目录的 Local State 里——登录写凭据时 userData 已切到账号目录（自定义 dataDir
+    尤其如此），而下次启动读凭据时 userData 还在基座目录，两把钥匙对不上，永远解密失败。
+    票据是纯文件操作，与 userData 无关；换机器/拷贝文件因缺注册表哈希也无法通过校验。 */
 
 function rememberPath(id: string): string {
   return join(defaultDataDir(), 'accounts', `${id}.remember`)
 }
 
-export function writeRemember(id: string, password: string): void {
+export function writeRemember(id: string): void {
+  const r = reg()
+  const account = r.accounts.find((a) => a.id === id)
+  if (!account) return
   try {
     mkdirSync(join(defaultDataDir(), 'accounts'), { recursive: true })
-    let body: string
-    if (safeStorage.isEncryptionAvailable()) {
-      body = 'enc:' + safeStorage.encryptString(password).toString('base64')
-    } else {
-      body = 'raw:' + password
-    }
-    writeFileSync(rememberPath(id), body, 'utf-8')
+    const ticket = randomBytes(32).toString('base64url')
+    writeFileSync(rememberPath(id), `tkt:${ticket}`, 'utf-8')
+    account.rememberTicket = createHash('sha256').update(ticket).digest('base64')
+    saveRegistry(r)
   } catch {
     /* 记不住就退化为每次输口令 */
   }
@@ -144,22 +153,38 @@ export function clearRemember(id: string): void {
   } catch {
     /* 删不掉就算了（文件本身无害） */
   }
+  const r = reg()
+  const account = r.accounts.find((a) => a.id === id)
+  if (account && account.rememberTicket !== null) {
+    account.rememberTicket = null
+    saveRegistry(r)
+  }
 }
 
-/** 读出记住的口令；无法解密（换机器/系统变更）时删除文件并返回 null */
-export function readRemember(id: string): string | null {
+/** 校验本机票据（含旧版 enc: 文件 → 视为失效清理，需重新登录一次）；通过返回 true */
+function verifyRememberTicket(id: string): boolean {
+  const r = reg()
+  const account = r.accounts.find((a) => a.id === id)
+  if (!account || !account.rememberTicket) {
+    if (existsSync(rememberPath(id))) clearRemember(id)
+    return false
+  }
   try {
     const raw = readFileSync(rememberPath(id), 'utf-8')
-    if (raw.startsWith('enc:')) {
-      const buf = Buffer.from(raw.slice(4), 'base64')
-      return safeStorage.decryptString(buf)
+    if (!raw.startsWith('tkt:')) {
+      clearRemember(id)
+      return false
     }
-    if (raw.startsWith('raw:')) return raw.slice(4)
+    const expect = Buffer.from(account.rememberTicket, 'base64')
+    const got = createHash('sha256').update(raw.slice(4).trim()).digest()
+    if (expect.length !== got.length || !timingSafeEqual(expect, got)) {
+      clearRemember(id)
+      return false
+    }
+    return true
   } catch {
-    /* 无文件或解密失败 */
+    return false
   }
-  clearRemember(id)
-  return null
 }
 
 function hashPassword(password: string, salt: string): string {
@@ -178,12 +203,13 @@ export function accountDir(account: AccountRecord): string {
   return join(defaultDataDir(), 'accounts', account.id)
 }
 
-/** 登录（或自动进入）：解析目录、迁移旧库、重定向 userData。返回失败原因或 null。 */
-export function activateAccount(id: string, password: string): string | null {
+/** 登录（或自动进入）：解析目录、迁移旧库、重定向 userData。返回失败原因或 null。
+ *  opts.skipVerify：仅供启动期票据校验通过后的自动进入（不再对口令校验）。 */
+export function activateAccount(id: string, password: string, opts?: { skipVerify?: boolean }): string | null {
   const r = reg()
   const account = r.accounts.find((a) => a.id === id)
   if (!account) return '账号不存在'
-  if (account.passwordHash && !verifyPassword(account, password)) return '口令不正确'
+  if (!opts?.skipVerify && account.passwordHash && !verifyPassword(account, password)) return '口令不正确'
 
   const dir = accountDir(account)
   try {
@@ -275,6 +301,7 @@ export function createAndActivate(name: string, password: string): string | null
     dataDir: null,
     passwordHash: hashPassword(password, salt),
     salt,
+    rememberTicket: null,
     fresh: true
   }
   r.accounts.push(account)

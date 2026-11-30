@@ -128,7 +128,7 @@ const bootSession: BootMode = (() => {
     return { mode: 'env' }
   }
   if (s.mode === 'auto' && !process.env.MOZHI_ACCT_TEST) {
-    const err = activateAccount(s.account.id, s.rememberedPassword ?? '')
+    const err = activateAccount(s.account.id, '', { skipVerify: s.autoTicket })
     if (err === null) return { mode: 'auto', account: { id: s.account.id, name: s.account.name } }
     /* 自动进入失败（目录被删等）→ 落到登录页人工处理 */
   }
@@ -623,7 +623,7 @@ void (async (): Promise<void> => {
   ipcMain.handle('session:login', (_e, id: string, password: string, remember: boolean) => {
     const err = activateAccount(id, password ?? '')
     if (err) return { ok: false as const, error: err }
-    if (remember) writeRemember(id, password ?? '')
+    if (remember) writeRemember(id)
     else clearRemember(id)
     sessionActive = true
     onSessionReady()
@@ -633,7 +633,7 @@ void (async (): Promise<void> => {
   ipcMain.handle('accounts:create', (_e, name: string, password: string, remember: boolean) => {
     const err = createAndActivate(name, password ?? '')
     if (err) return { ok: false as const, error: err }
-    if (remember) writeRemember(getActiveAccount()?.id ?? '', password ?? '')
+    if (remember) writeRemember(getActiveAccount()?.id ?? '')
     sessionActive = true
     onSessionReady()
     const a = getActiveAccount()
