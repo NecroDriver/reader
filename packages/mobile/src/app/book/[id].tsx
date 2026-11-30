@@ -249,11 +249,12 @@ export default function Reader(): React.JSX.Element | null {
           <Text style={{ color: t.seal, fontSize: 15 }}>←</Text>
         </Pressable>
         <View style={{ flex: 1 }}>
+          {/* 顶栏第一行=视口所在章的章题（滚动联动），第二行=书名+位置+进度 */}
           <Text numberOfLines={1} style={{ color: t.ink, fontSize: 15, fontWeight: '600' }}>
-            {title}
+            {loaded.find((b) => b.idx === chIdx)?.title ?? toc[chIdx]?.title ?? title}
           </Text>
           <Text numberOfLines={1} style={{ color: t.muted, fontSize: 11 }}>
-            {author} · {chIdx + 1}/{toc.length} · {pct}%
+            {title} · {chIdx + 1}/{toc.length} · {pct}%
           </Text>
         </View>
         <Pressable accessibilityLabel="目录" onPress={openToc} hitSlop={8}>
