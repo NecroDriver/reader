@@ -87,6 +87,9 @@ function mockNovelSeed(): MockChapter[] {
   }
   // 第 6 章与第 5 章内容相同（站点重复上传用例）
   out[6].content = out[5].content
+  // 第 8 章（idx=7）软删墓碑：从第 8 行起目录行位置 r 不再等于章节 idx
+  // ——「位置/真实 idx 契约」E2E 夹具（对应真实库青山形态）
+  out[7].deleted = true
   return out
 }
 let novelChapters: MockChapter[] = mockNovelSeed()

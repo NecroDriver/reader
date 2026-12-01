@@ -45,10 +45,17 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
   const isChaptered = isTxt || isNovel // chapters 表驱动（含正文编辑/目录编辑）
   const canEditChapter = isChaptered // 章节内容编辑仅对库内章节开放
 
-  const chTitle = useMemo(
-    () => book?.toc.find((t) => t.idx === chIdx)?.title ?? '',
+  /* 真实 idx ↔ 目录行位置：软删章（deleted=1）在目录里消失后行号 r 不再等于
+     章节 idx。目录/翻章/进度/移动全部以真实 idx 为准（与 SQL 层一致），
+     行位置只在展示层换算。 */
+  const tocById = useMemo(() => new Map((book?.toc ?? []).map((t) => [t.idx, t])), [book])
+  const tocIdxList = useMemo(() => book?.toc.map((t) => t.idx), [book])
+  const chPos = useMemo(
+    () => (book ? book.toc.findIndex((t) => t.idx === chIdx) : -1),
     [book, chIdx]
   )
+
+  const chTitle = useMemo(() => tocById.get(chIdx)?.title ?? '', [tocById, chIdx])
 
   /* 打开书：元数据 + 恢复位置 */
   useEffect(() => {
@@ -213,6 +220,14 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
     },
     [book, noteLoc]
   )
+  /** 按目录行位置跳章：软删空洞书的相邻行 ≠ idx±1，必须走 toc 数组 */
+  const goChapterByPos = useCallback(
+    (pos: number) => {
+      const t = book?.toc[pos]
+      if (t) goChapter(t.idx)
+    },
+    [book, goChapter]
+  )
 
   /* 键盘：←→ 翻章，↑↓ 滑屏，Esc 关弹层 */
   useEffect(() => {
@@ -220,10 +235,10 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
       if (e.key === 'ArrowRight') {
-        if (isChaptered) goChapter(chIdx + 1)
+        if (isChaptered) goChapterByPos(chPos + 1)
         else if (isEpub) epubApiRef.current?.next()
       } else if (e.key === 'ArrowLeft') {
-        if (isChaptered) goChapter(chIdx - 1)
+        if (isChaptered) goChapterByPos(chPos - 1)
         else if (isEpub) epubApiRef.current?.prev()
       } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         /* 小说正文页：上下键整屏滑动（90% 视口高，平滑滚动） */
@@ -240,7 +255,7 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [chIdx, goChapter, isChaptered, isEpub])
+  }, [chPos, goChapterByPos, isChaptered, isEpub])
 
   /* 章节编辑：进入（载入原文）/ 保存 / 取消 */
   const startEdit = (): void => {
@@ -317,7 +332,7 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
     ? `${label || '正文'} · ${pct}%`
     : isPdf
       ? `${label || '第 1 页'} · ${pct}%`
-      : `${chIdx + 1} / ${book.totalChapters} · ${pct}%`
+      : `${chPos + 1} / ${book.totalChapters} · ${pct}%`
 
   return (
     <section className="reader">
@@ -427,11 +442,11 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
               </>
             )}
             <nav className="chapter-nav">
-              <button className="btn ghost" disabled={chIdx <= 0} onClick={() => goChapter(chIdx - 1)}>
+              <button className="btn ghost" disabled={chPos <= 0} onClick={() => goChapterByPos(chPos - 1)}>
                 上一章
               </button>
               <span className="ch-pos">
-                {chIdx + 1} / {book.totalChapters}
+                {chPos + 1} / {book.totalChapters}
               </span>
               {canEditChapter && !editing && (
                 <button className="btn ghost" onClick={startEdit} title="编辑本章内容（清洗广告/错字）">
@@ -440,8 +455,8 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
               )}
               <button
                 className="btn ghost"
-                disabled={chIdx >= book.totalChapters - 1}
-                onClick={() => goChapter(chIdx + 1)}
+                disabled={chPos < 0 || chPos >= book.toc.length - 1}
+                onClick={() => goChapterByPos(chPos + 1)}
               >
                 下一章
               </button>
@@ -532,7 +547,8 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
           count={isEpub ? epubToc.length : book.totalChapters}
           currentIdx={isEpub ? epubToc.findIndex((t) => t.label === label) : chIdx}
           head={isEpub ? `目录 · ${epubToc.length} 章` : `目录 · ${book.totalChapters} 章`}
-          getTitle={isEpub ? (i) => epubToc[i]?.label ?? '' : (i) => book.toc[i]?.title ?? ''}
+          getTitle={isEpub ? (i) => epubToc[i]?.label ?? '' : (i) => tocById.get(i)?.title ?? ''}
+          idxList={isEpub ? undefined : tocIdxList}
           editable={isChaptered}
           onGo={
             isEpub

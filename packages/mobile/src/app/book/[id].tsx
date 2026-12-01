@@ -121,17 +121,30 @@ export default function Reader(): React.JSX.Element | null {
       getChapter(db, bookId, idx).then(
         (r): LoadedCh => ({
           idx,
-          title: r?.title ?? toc[idx]?.title ?? '',
+          title: r?.title ?? toc.find((x) => x.idx === idx)?.title ?? '',
           paras: dropJunkLines((r?.content ?? '').split('\n').filter((p: string) => p.trim().length > 0))
         })
       ),
     [db, bookId, toc]
   )
 
+  /** 相邻活章步进：软删墓碑（deleted=1）从目录消失后 idx±1 可能是死行，
+      必须按目录行位置走；越界返回 -1 */
+  const stepIdx = useCallback(
+    (idx: number, dir: 1 | -1): number => {
+      const pos = toc.findIndex((t) => t.idx === idx)
+      return pos >= 0 ? (toc[pos + dir]?.idx ?? -1) : -1
+    },
+    [toc]
+  )
+  /** 当前章的目录行位置（0 基，供 N/M 与上下章禁用态使用） */
+  const chPos = useMemo(() => toc.findIndex((t) => t.idx === chIdx), [toc, chIdx])
+
   const goChapter = useCallback(
     (idx: number): void => {
-      if (idx < 0 || idx >= toc.length) return
-      const label = toc[idx]?.title ?? ''
+      const t = toc.find((x) => x.idx === idx)
+      if (!t) return
+      const label = t.title
       chRef.current = { idx, title: label }
       setChIdx(idx)
       note(idx, 0, label)
@@ -164,18 +177,19 @@ export default function Reader(): React.JSX.Element | null {
       if (act.idx !== chIdx) setChIdx(act.idx)
       chRef.current = { idx: act.idx, title: act.title }
       note(act.idx, p, act.title)
-      /* 章尾连读：近底且还有下一章 → 追加装载 */
+      /* 章尾连读：近底且还有下一章 → 追加装载（步进走活章，防踩软删墓碑行） */
       const tail = loaded[loaded.length - 1]
-      if (tail && ch - (y + vh) < 500 && tail.idx < toc.length - 1 && !appending.current) {
+      const nxt = tail ? stepIdx(tail.idx, 1) : -1
+      if (tail && ch - (y + vh) < 500 && nxt >= 0 && !appending.current) {
         appending.current = true
-        void loadBlock(tail.idx + 1)
+        void loadBlock(nxt)
           .then((blk) => setLoaded((s) => (s.some((x) => x.idx === blk.idx) ? s : [...s, blk])))
           .finally(() => {
             appending.current = false
           })
       }
     },
-    [loaded, toc.length, chIdx, note, loadBlock]
+    [loaded, stepIdx, chIdx, note, loadBlock]
   )
 
   useEffect(() => {
@@ -296,8 +310,8 @@ export default function Reader(): React.JSX.Element | null {
         >
           <Pressable
             accessibilityLabel="上一章"
-            disabled={loaded.length === 0 || loaded[0].idx <= 0}
-            onPress={() => goChapter((loaded[0]?.idx ?? 0) - 1)}
+            disabled={loaded.length === 0 || stepIdx(loaded[0].idx, -1) < 0}
+            onPress={() => goChapter(stepIdx(loaded[0]?.idx ?? -1, -1))}
             style={{
               flex: 1,
               minHeight: 44,
@@ -307,20 +321,20 @@ export default function Reader(): React.JSX.Element | null {
               borderColor: t.lineStrong,
               alignItems: 'center',
               justifyContent: 'center',
-              opacity: loaded.length === 0 || loaded[0].idx <= 0 ? 0.35 : 1
+              opacity: loaded.length === 0 || stepIdx(loaded[0].idx, -1) < 0 ? 0.35 : 1
             }}
           >
             <Text style={{ color: t.seal, fontSize: 15 }}>上一章</Text>
           </Pressable>
           <View style={{ width: 58, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ color: t.muted, fontSize: 12 }}>
-              {(loaded[loaded.length - 1]?.idx ?? 0) + 1} / {toc.length}
+              {toc.findIndex((x) => x.idx === (loaded[loaded.length - 1]?.idx ?? -1)) + 1} / {toc.length}
             </Text>
           </View>
           <Pressable
             accessibilityLabel="下一章"
-            disabled={loaded.length === 0 || (loaded[loaded.length - 1]?.idx ?? 0) >= toc.length - 1}
-            onPress={() => goChapter((loaded[loaded.length - 1]?.idx ?? 0) + 1)}
+            disabled={loaded.length === 0 || stepIdx(loaded[loaded.length - 1]?.idx ?? -1, 1) < 0}
+            onPress={() => goChapter(stepIdx(loaded[loaded.length - 1]?.idx ?? -1, 1))}
             style={{
               flex: 1,
               minHeight: 44,
@@ -330,7 +344,7 @@ export default function Reader(): React.JSX.Element | null {
               borderColor: t.seal,
               alignItems: 'center',
               justifyContent: 'center',
-              opacity: loaded.length === 0 || (loaded[loaded.length - 1]?.idx ?? 0) >= toc.length - 1 ? 0.35 : 1
+              opacity: loaded.length === 0 || stepIdx(loaded[loaded.length - 1]?.idx ?? -1, 1) < 0 ? 0.35 : 1
             }}
           >
             <Text style={{ color: t.seal, fontSize: 15 }}>下一章</Text>
@@ -373,10 +387,10 @@ export default function Reader(): React.JSX.Element | null {
             </Pressable>
             <View style={{ flex: 1 }}>
               <Text numberOfLines={1} style={{ color: t.ink, fontSize: 15, fontWeight: '600' }}>
-                {loaded.find((b) => b.idx === chIdx)?.title ?? toc[chIdx]?.title ?? title}
+                {loaded.find((b) => b.idx === chIdx)?.title ?? toc.find((x) => x.idx === chIdx)?.title ?? title}
               </Text>
               <Text numberOfLines={1} style={{ color: t.muted, fontSize: 11 }}>
-                {title} · {chIdx + 1}/{toc.length} · {pct}%
+                {title} · {chPos + 1}/{toc.length} · {pct}%
               </Text>
             </View>
           </View>
@@ -398,8 +412,8 @@ export default function Reader(): React.JSX.Element | null {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 }}>
               <Pressable
                 accessibilityLabel="上一章"
-                disabled={chIdx <= 0}
-                onPress={() => goChapter(chIdx - 1)}
+                disabled={chPos <= 0}
+                onPress={() => goChapter(stepIdx(chIdx, -1))}
                 style={{
                   flex: 1,
                   minHeight: 44,
@@ -409,20 +423,20 @@ export default function Reader(): React.JSX.Element | null {
                   borderColor: t.lineStrong,
                   alignItems: 'center',
                   justifyContent: 'center',
-                  opacity: chIdx <= 0 ? 0.35 : 1
+                  opacity: chPos <= 0 ? 0.35 : 1
                 }}
               >
                 <Text style={{ color: t.seal, fontSize: 15 }}>上一章</Text>
               </Pressable>
               <View style={{ width: 58, alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={{ color: t.muted, fontSize: 12 }}>
-                  {chIdx + 1} / {toc.length}
+                  {chPos + 1} / {toc.length}
                 </Text>
               </View>
               <Pressable
                 accessibilityLabel="下一章"
-                disabled={chIdx >= toc.length - 1}
-                onPress={() => goChapter(chIdx + 1)}
+                disabled={chPos < 0 || chPos >= toc.length - 1}
+                onPress={() => goChapter(stepIdx(chIdx, 1))}
                 style={{
                   flex: 1,
                   minHeight: 44,
@@ -432,7 +446,7 @@ export default function Reader(): React.JSX.Element | null {
                   borderColor: t.seal,
                   alignItems: 'center',
                   justifyContent: 'center',
-                  opacity: chIdx >= toc.length - 1 ? 0.35 : 1
+                  opacity: chPos < 0 || chPos >= toc.length - 1 ? 0.35 : 1
                 }}
               >
                 <Text style={{ color: t.seal, fontSize: 15 }}>下一章</Text>
@@ -673,7 +687,7 @@ export default function Reader(): React.JSX.Element | null {
                 }}
               >
                 <Text style={{ color: t.seal, fontSize: 12 }}>
-                  跳到正在读 · {(toc[chIdx]?.title ?? '').slice(0, 10)}
+                  跳到正在读 · {(toc.find((x) => x.idx === chIdx)?.title ?? '').slice(0, 10)}
                 </Text>
               </Pressable>
             )}

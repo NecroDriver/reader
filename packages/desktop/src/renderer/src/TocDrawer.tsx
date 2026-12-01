@@ -18,6 +18,12 @@ type Props = {
   currentIdx: number
   head: string
   getTitle: (idx: number) => string
+  /**
+   * 行位置 r → 章节 idx 的映射。软删章（deleted=1）会从目录里消失，
+   * 使「第 r 行」对应的章节 idx 不再等于 r；此处传 toc 各行的真实 idx。
+   * 不传（EPUB 等位置即 idx 的场景）视为恒等映射。
+   */
+  idxList?: number[]
   editable?: boolean
   onGo: (idx: number) => void
   onDelete?: (idx: number) => void
@@ -33,6 +39,7 @@ export default function TocDrawer({
   currentIdx,
   head,
   getTitle,
+  idxList,
   editable = false,
   onGo,
   onDelete,
@@ -66,12 +73,13 @@ export default function TocDrawer({
   const matches = useMemo(() => {
     if (!q) return null
     const out: number[] = []
-    for (let i = 0; i < count; i++) {
-      if (getTitle(i).toLowerCase().includes(q)) out.push(i)
+    const src = idxList ?? Array.from({ length: count }, (_, i) => i)
+    for (const ix of src) {
+      if (getTitle(ix).toLowerCase().includes(q)) out.push(ix)
     }
     return desc ? out.reverse() : out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, count, getTitle, desc])
+  }, [q, count, getTitle, desc, idxList])
 
   const toggleDesc = (): void => {
     setDesc((d) => {
@@ -81,18 +89,21 @@ export default function TocDrawer({
     })
   }
 
-  /* 行号 r（视口内序数）→ 章节索引：搜索态查 matches，倒序态从尾数 */
+  /* 行号 r（视口内序数）→ 章节索引：搜索态查 matches；倒序从尾数；
+     有 idxList（软删空洞书）时映射到真实 idx */
   const idxAt = (r: number): number => {
     if (matches) return matches[r]
+    if (idxList) return desc ? idxList[count - 1 - r] : idxList[r]
     return desc ? count - 1 - r : r
   }
 
-  /* 每次打开定位到当前章（搜索态不动） */
+  /* 每次打开定位到当前章（搜索态不动）：currentIdx 是真实 idx，先换算行位置 */
   useEffect(() => {
     if (!open || q) return
     const el = listRef.current
     if (!el) return
-    const row = desc ? count - 1 - currentIdx : currentIdx
+    const p = idxList ? idxList.indexOf(currentIdx) : currentIdx
+    const row = desc ? count - 1 - p : p
     el.scrollTop = Math.max(0, row * ROW_H - el.clientHeight / 2)
     setFirst(Math.max(0, Math.floor(el.scrollTop / ROW_H) - BUF))
     setVisible(Math.ceil(el.clientHeight / ROW_H) + BUF * 2)
@@ -185,13 +196,23 @@ export default function TocDrawer({
         onDragStart={(e) => {
           if (!canDrag) return
           setDragIdx(i)
-          e.dataTransfer.effectAllowed = 'move'
-          e.dataTransfer.setData('text/plain', String(i))
+          // dataTransfer 在部分合成/受控拖拽事件里缺失，设置失败不影响本组件的
+          // dragIdx/dropIdx 状态机（真实用户拖拽一定存在）
+          try {
+            e.dataTransfer.effectAllowed = 'move'
+            e.dataTransfer.setData('text/plain', String(i))
+          } catch {
+            /* noop */
+          }
         }}
         onDragOver={(e) => {
           if (dragIdx === null) return
           e.preventDefault()
-          e.dataTransfer.dropEffect = 'move'
+          try {
+            e.dataTransfer.dropEffect = 'move'
+          } catch {
+            /* noop */
+          }
           if (dragIdx !== i) setDropIdx(i)
         }}
         onDragLeave={() => {
