@@ -24,6 +24,7 @@ import {
   countChapters,
   getChapterIdxByUrl,
   insertCrawledChapter,
+  moveChapter,
   updateNovelProgress,
   setBookChapterCount,
   setBookMeta,
@@ -526,6 +527,11 @@ void (async (): Promise<void> => {
   )
   ipcMain.handle('chapter:rename', (_e, bookId: number, idx: number, title: string) => {
     renameChapter(bookId, idx, title)
+    return true
+  })
+  ipcMain.handle('chapter:move', (_e, bookId: number, fromIdx: number, toIdx: number) => {
+    moveChapter(bookId, fromIdx, toIdx)
+    shelfChanged()
     return true
   })
   ipcMain.handle('chapter:delete', (_e, bookId: number, idx: number) => {

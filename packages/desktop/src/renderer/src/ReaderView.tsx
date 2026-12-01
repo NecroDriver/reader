@@ -557,6 +557,13 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
               reloadChapter()
             })
           } : undefined}
+          onMove={isChaptered ? (from, to) => {
+            if (!book) return
+            void window.mozhi?.moveChapter(book.id, from, to).then(() => {
+              onToast?.('已调整章节顺序')
+              reloadChapter()
+            })
+          } : undefined}
           onInsert={isChaptered ? (below, title, content) => {
             if (!book) return
             const at = chIdx + (below ? 1 : 0)

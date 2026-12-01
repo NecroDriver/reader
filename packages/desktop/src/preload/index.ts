@@ -257,6 +257,8 @@ const api = {
     ipcRenderer.invoke('chapter:insert', bookId, atIdx, title, content),
   renameChapter: (bookId: number, idx: number, title: string): Promise<boolean> =>
     ipcRenderer.invoke('chapter:rename', bookId, idx, title),
+  moveChapter: (bookId: number, fromIdx: number, toIdx: number): Promise<boolean> =>
+    ipcRenderer.invoke('chapter:move', bookId, fromIdx, toIdx),
   deleteChapter: (bookId: number, idx: number): Promise<boolean> =>
     ipcRenderer.invoke('chapter:delete', bookId, idx),
   editChapterContent: (bookId: number, idx: number, content: string): Promise<boolean> =>

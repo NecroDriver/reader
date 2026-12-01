@@ -635,6 +635,24 @@ export function setupDevMock(): void {
       console.log('[devMock] renameChapter', idx, title)
       return Promise.resolve(true)
     },
+    moveChapter: (bookId: number, fromIdx: number, toIdx: number) => {
+      if (bookId !== 301) return Promise.resolve(false)
+      if (fromIdx === toIdx) return Promise.resolve(true)
+      const moved = novelChapters.find((x) => x.idx === fromIdx)
+      if (!moved) return Promise.resolve(false)
+      novelChapters = novelChapters
+        .filter((x) => x.idx !== fromIdx)
+        .map((x) => {
+          if (fromIdx > toIdx && x.idx >= toIdx && x.idx < fromIdx) return { ...x, idx: x.idx + 1 }
+          if (fromIdx < toIdx && x.idx > fromIdx && x.idx <= toIdx) return { ...x, idx: x.idx - 1 }
+          return x
+        })
+      novelChapters.push({ ...moved, idx: toIdx })
+      novelChapters.sort((a, b) => a.idx - b.idx)
+      mockShelfListeners.forEach((cb) => cb())
+      console.log('[devMock] moveChapter', fromIdx, '->', toIdx)
+      return Promise.resolve(true)
+    },
     deleteChapter: (bookId: number, idx: number) => {
       if (bookId === 201) {
         deleted201.add(idx)

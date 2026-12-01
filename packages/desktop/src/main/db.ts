@@ -875,6 +875,43 @@ export function insertCrawledChapter(
   tx()
 }
 
+/**
+ * 目录拖动排序：把第 fromIdx 章移到第 toIdx 位，区间内其余章整体顺移一格。
+ * 与插入/删除共用「高空位两步位移」防 PK 瞬时冲突；current_chapter 跟随原章；
+ * chapters_rev+1 触发手机端整书重拉（同步以桌面目录顺序为准）。
+ */
+export function moveChapter(bookId: number, fromIdx: number, toIdx: number): void {
+  if (fromIdx === toIdx) return
+  const d = getDb()
+  const max = (d.prepare('SELECT MAX(idx) AS m FROM chapters WHERE book_id = ?').get(bookId) as { m: number | null }).m
+  if (max === null) return
+  if (fromIdx < 0 || toIdx < 0 || fromIdx > max || toIdx > max) return
+  const tx = d.transaction(() => {
+    const lo = Math.min(fromIdx, toIdx)
+    const hi = Math.max(fromIdx, toIdx)
+    d.prepare('UPDATE chapters SET idx = idx + 1000000 WHERE book_id = ? AND idx BETWEEN ? AND ?').run(bookId, lo, hi)
+    // 移动章落到 toIdx；区间其余章顺移一格（上移=后章 +1 前移补位，下移=后章 -1 前移补位）
+    // 注意回落条件必须 >= 1000000：lo=0 的行恰好抬到 1000000，> 会漏掉它（留下幽灵行引发后续 UNIQUE 冲突）
+    const shift = fromIdx > toIdx ? 1 : -1
+    d.prepare('UPDATE chapters SET idx = CASE WHEN idx = ? THEN ? ELSE idx - 1000000 + ? END WHERE book_id = ? AND idx >= 1000000')
+      .run(fromIdx + 1000000, toIdx, shift, bookId)
+    // 当前阅读位置跟随原章移动
+    const b = d.prepare('SELECT current_chapter FROM books WHERE id = ?').get(bookId) as
+      | { current_chapter: number }
+      | undefined
+    if (b) {
+      const cur = b.current_chapter
+      let nc: number | null = null
+      if (cur === fromIdx) nc = toIdx
+      else if (fromIdx > toIdx && cur >= toIdx && cur < fromIdx) nc = cur + 1
+      else if (fromIdx < toIdx && cur > fromIdx && cur <= toIdx) nc = cur - 1
+      if (nc !== null) d.prepare('UPDATE books SET current_chapter = ? WHERE id = ?').run(nc, bookId)
+    }
+    d.prepare('UPDATE books SET chapters_rev = chapters_rev + 1, updated_at = ? WHERE id = ?').run(Date.now(), bookId)
+  })
+  tx()
+}
+
 /** 重抓本书：清空全部章节与进度（软删/编辑标记一并作废），抓取任务从零开始 */
 export function resetNovelChapters(bookId: number): void {
   const d = getDb()

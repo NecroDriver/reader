@@ -589,6 +589,17 @@ button { font-family: inherit; color: inherit; }
 .toc-item.current { border-left-color: var(--seal); background: var(--seal-soft); }
 .toc-item.current .toc-go { color: var(--seal); }
 .toc-item.menu-open { background: var(--surface-2); }
+/* 拖动排序：可拖行 grab 光标；悬停目标行=朱砂插入线+浅底 */
+.toc-item[draggable='true'] { cursor: grab; }
+.toc-item[draggable='true']:active { cursor: grabbing; }
+.toc-item.drop-target {
+  background: var(--seal-soft);
+  box-shadow: inset 0 2px 0 var(--seal);
+}
+.toc-item.drop-target .toc-go { color: var(--ink); }
+@media (prefers-reduced-motion: reduce) {
+  .toc-item { transition: none; }
+}
 .toc-go {
   flex: 1; min-width: 0; padding: 8px var(--sp-3);
   border: 0; background: none; cursor: pointer;

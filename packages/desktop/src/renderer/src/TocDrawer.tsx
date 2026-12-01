@@ -22,6 +22,7 @@ type Props = {
   onGo: (idx: number) => void
   onDelete?: (idx: number) => void
   onRename?: (idx: number, title: string) => void
+  onMove?: (fromIdx: number, toIdx: number) => void
   onInsert?: (below: boolean, title: string, content: string) => void
   onClose: () => void
 }
@@ -36,6 +37,7 @@ export default function TocDrawer({
   onGo,
   onDelete,
   onRename,
+  onMove,
   onInsert,
   onClose
 }: Props) {
@@ -47,6 +49,9 @@ export default function TocDrawer({
   const [menuIdx, setMenuIdx] = useState<number | null>(null)
   const [renaming, setRenaming] = useState<number | null>(null)
   const [renameText, setRenameText] = useState('')
+  /* 拖动排序：源章 idx + 当前悬停目标行 idx */
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [dropIdx, setDropIdx] = useState<number | null>(null)
   /* 新增章节面板 */
   const [insertOpen, setInsertOpen] = useState(false)
   const [insTitle, setInsTitle] = useState('')
@@ -55,6 +60,8 @@ export default function TocDrawer({
   const [insFile, setInsFile] = useState('')
 
   const q = query.trim().toLowerCase()
+  /* 搜索态下拖动目标不可见，禁用拖动（⋯ 菜单的上移/下移仍可用） */
+  const canDrag = !!onMove && !q && !renaming
   const [desc, setDesc] = useState(() => localStorage.getItem('mozhi-toc-desc') === '1')
   const matches = useMemo(() => {
     if (!q) return null
@@ -166,8 +173,40 @@ export default function TocDrawer({
     items.push(
       <div
         key={i}
-        className={'toc-item' + (i === currentIdx ? ' current' : '') + (menuIdx === i ? ' menu-open' : '')}
+        className={
+          'toc-item' +
+          (i === currentIdx ? ' current' : '') +
+          (menuIdx === i ? ' menu-open' : '') +
+          (dropIdx === i && dragIdx !== null && dragIdx !== i ? ' drop-target' : '')
+        }
         style={{ position: 'absolute', top: r * ROW_H, height: ROW_H, zIndex: menuIdx === i ? 5 : undefined }}
+        draggable={canDrag}
+        title={canDrag ? '拖动可调整章节顺序' : undefined}
+        onDragStart={(e) => {
+          if (!canDrag) return
+          setDragIdx(i)
+          e.dataTransfer.effectAllowed = 'move'
+          e.dataTransfer.setData('text/plain', String(i))
+        }}
+        onDragOver={(e) => {
+          if (dragIdx === null) return
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'move'
+          if (dragIdx !== i) setDropIdx(i)
+        }}
+        onDragLeave={() => {
+          if (dropIdx === i) setDropIdx(null)
+        }}
+        onDrop={(e) => {
+          e.preventDefault()
+          if (dragIdx !== null && dragIdx !== i && onMove) onMove(dragIdx, i)
+          setDragIdx(null)
+          setDropIdx(null)
+        }}
+        onDragEnd={() => {
+          setDragIdx(null)
+          setDropIdx(null)
+        }}
       >
         <button
           className="toc-go"
@@ -198,6 +237,28 @@ export default function TocDrawer({
         )}
         {menuIdx === i && (
           <div className="toc-menu" onClick={(e) => e.stopPropagation()}>
+            {onMove && i > 0 && (
+              <button
+                className="toc-menu-item"
+                onClick={() => {
+                  setMenuIdx(null)
+                  onMove(i, i - 1)
+                }}
+              >
+                上移一位
+              </button>
+            )}
+            {onMove && i < count - 1 && (
+              <button
+                className="toc-menu-item"
+                onClick={() => {
+                  setMenuIdx(null)
+                  onMove(i, i + 1)
+                }}
+              >
+                下移一位
+              </button>
+            )}
             {onRename && (
               <button
                 className="toc-menu-item"
