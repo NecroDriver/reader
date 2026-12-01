@@ -765,6 +765,11 @@ void (async (): Promise<void> => {
   createWindow()
   createTray(() => mainWindow)
 
+  /* 自动进入（记住我/无口令账号）与 env 直通：会话已就绪，补跑登录后才有的装配
+     （代理、墓碑标记、启动更新、LAN 进度订阅、LAN 同步服务）——
+     0.3.11 起此调用丢失，导致自动登录的桌面端 LAN 服务从不启动、手机无法配对 */
+  if (bootSession.mode !== 'login') onSessionReady()
+
   logEvent(
     'app',
     'info',
