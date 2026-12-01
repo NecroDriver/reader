@@ -237,23 +237,23 @@ export default function TocDrawer({
         )}
         {menuIdx === i && (
           <div className="toc-menu" onClick={(e) => e.stopPropagation()}>
-            {onMove && i > 0 && (
+            {onMove && r > 0 && (
               <button
                 className="toc-menu-item"
                 onClick={() => {
                   setMenuIdx(null)
-                  onMove(i, i - 1)
+                  onMove(i, idxAt(r - 1))
                 }}
               >
                 上移一位
               </button>
             )}
-            {onMove && i < count - 1 && (
+            {onMove && r < total - 1 && (
               <button
                 className="toc-menu-item"
                 onClick={() => {
                   setMenuIdx(null)
-                  onMove(i, i + 1)
+                  onMove(i, idxAt(r + 1))
                 }}
               >
                 下移一位
