@@ -328,11 +328,13 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
     )
   }
 
+  /* 章题进头部（与 app 一致）：截断防挤压，悬浮 title 看全文 */
+  const headChTitle = chTitle ? (chTitle.length > 14 ? chTitle.slice(0, 14) + '…' : chTitle) : ''
   const posText = isEpub
     ? `${label || '正文'} · ${pct}%`
     : isPdf
       ? `${label || '第 1 页'} · ${pct}%`
-      : `${chPos + 1} / ${book.totalChapters} · ${pct}%`
+      : `${headChTitle ? headChTitle + ' · ' : ''}${chPos + 1} / ${book.totalChapters} · ${pct}%`
 
   return (
     <section className="reader">
@@ -352,7 +354,7 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
             {novelJob && novelJob.status === 'error' ? ` · 上次抓取出错` : ''}
           </span>
         </div>
-        <div className="reader-pos">{posText}</div>
+        <div className="reader-pos" title={chTitle || undefined}>{posText}</div>
         {isNovel && (
           <>
             {novelJob?.status === 'running' ? (
