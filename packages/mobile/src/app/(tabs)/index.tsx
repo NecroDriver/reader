@@ -7,7 +7,8 @@ import { usePrefs } from '../../theme'
 import { listShelf } from '../../db'
 import { getPair, runSync } from '../../lansync'
 import { getDesktopOwner } from '../../storage'
-import { COVER_PALETTE, THEMES, type BookRow, type ThemeDef } from '../../types'
+import { readChaptersOf, readingProgress, showsChapterProgress } from '../../readingProgress'
+import { COVER_PALETTE, THEMES, type ShelfBookRow, type ThemeDef } from '../../types'
 
 /* 每次 App 会话只自动同步一次（静默；失败不打扰） */
 let autoSynced = false
@@ -16,7 +17,7 @@ export default function Shelf(): React.JSX.Element {
   const db = useSQLiteContext()
   const { theme } = usePrefs()
   const t: ThemeDef = THEMES[theme]
-  const [books, setBooks] = useState<BookRow[]>([])
+  const [books, setBooks] = useState<ShelfBookRow[]>([])
   const [loaded, setLoaded] = useState(false)
   const [owner, setOwner] = useState('')
   const syncingRef = useRef(false)
@@ -72,7 +73,7 @@ export default function Shelf(): React.JSX.Element {
     }
   }, [db])
 
-  const rows: BookRow[][] = []
+  const rows: ShelfBookRow[][] = []
   for (let i = 0; i < books.length; i += 3) rows.push(books.slice(i, i + 3))
 
   return (
@@ -160,23 +161,31 @@ function VerticalTitle({ title, max = 7 }: { title: string; max?: number }): Rea
   )
 }
 
-function BookCard({ item, t }: { item: BookRow; t: ThemeDef }): React.JSX.Element {
+/** 卡片 meta：章节书已开始 → 「已读 N / M 章」（N 用印章色强调）；否则 共 N 章 / 未读 / 其他格式的整体百分比 */
+function ProgressMeta({ item, t }: { item: ShelfBookRow; t: ThemeDef }): React.JSX.Element {
+  if (showsChapterProgress(item)) {
+    return (
+      <>
+        {'已读 '}
+        <Text style={{ color: t.seal, fontWeight: '600' }}>{readChaptersOf(item)}</Text>
+        {` / ${item.total_chapters} 章`}
+      </>
+    )
+  }
+  return <>{readingProgress(item).text}</>
+}
+
+function BookCard({ item, t }: { item: ShelfBookRow; t: ThemeDef }): React.JSX.Element {
   const bg = COVER_PALETTE[item.cover_idx % COVER_PALETTE.length]
-  const meta =
-    item.progress > 0
-      ? `${item.chapter_label || ''} ${Math.round(item.progress)}%`
-      : item.total_chapters > 0
-        ? `共 ${item.total_chapters} 章`
-        : '未读'
   return (
     <Link href={`/book/${item.id}`} asChild>
       <Pressable
         accessibilityLabel={`打开《${item.title}》`}
         style={({ pressed }) => [{ opacity: pressed ? 0.78 : 1 }]}
       >
-        <CoverImage item={item} bg={bg} />
+        <CoverImage item={item} bg={bg} t={t} />
         <Text numberOfLines={1} style={{ color: t.ink2, fontSize: 11.5, marginTop: 6, textAlign: 'center' }}>
-          {item.author || '佚名'} · {meta}
+          {item.author || '佚名'} · <ProgressMeta item={item} t={t} />
         </Text>
       </Pressable>
     </Link>
@@ -184,10 +193,12 @@ function BookCard({ item, t }: { item: BookRow; t: ThemeDef }): React.JSX.Elemen
 }
 
 /** 封面：有远程真封面（站点 og:image）→ expo-image 全幅铺满 + 角标/进度浮层；
- *  否则调色板竖排书名（本地导入书）。加载失败自动回落调色板。 */
-function CoverImage({ item, bg }: { item: BookRow; bg: string }): React.JSX.Element {
+ *  否则调色板竖排书名（本地导入书）。加载失败自动回落调色板。
+ *  底部进度条与 meta 同源：章节书按 已读章/全部章，其他格式按整体百分比。 */
+function CoverImage({ item, bg, t }: { item: ShelfBookRow; bg: string; t: ThemeDef }): React.JSX.Element {
   const [failed, setFailed] = useState(false)
   const hasCover = item.cover_url !== '' && !failed
+  const pct = Math.min(100, readingProgress(item).pct)
   return (
     <View
       style={{
@@ -229,7 +240,7 @@ function CoverImage({ item, bg }: { item: BookRow; bg: string }): React.JSX.Elem
           <FormatChip format={item.format} />
         </View>
       ) : null}
-      {item.progress > 0 ? (
+      {pct > 0 ? (
         <View
           style={{
             position: hasCover ? 'absolute' : 'relative',
@@ -243,7 +254,8 @@ function CoverImage({ item, bg }: { item: BookRow; bg: string }): React.JSX.Elem
         >
           <View
             style={{
-              width: `${Math.min(100, item.progress)}%`,
+              minWidth: 3,
+              width: `${pct}%`,
               backgroundColor: '#C05A42'
             }}
           />

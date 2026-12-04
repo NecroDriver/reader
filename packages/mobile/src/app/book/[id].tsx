@@ -57,6 +57,10 @@ export default function Reader(): React.JSX.Element | null {
   const blockYs = useRef<Record<number, { y: number; h: number }>>({})
   /* 连读追加防重入 */
   const appending = useRef(false)
+  /* 打开书时待恢复的位置（章 idx + 章内百分比）：只在首个章块完成布局后消费一次，切章不消费 */
+  const restoreRef = useRef<{ idx: number; pct: number } | null>(null)
+  /* 视口高度（ScrollView onLayout 回填，与滚动事件的 layoutMeasurement.height 同源） */
+  const viewHRef = useRef(0)
 
   const flush = useCallback(
     (idx: number, p: number, label: string): void => {
@@ -86,17 +90,23 @@ export default function Reader(): React.JSX.Element | null {
       const rows = await getToc(db, bookId)
       if (!alive) return
       setToc(rows)
-      const start = Math.min(Math.max(b.current_chapter, 0), Math.max(rows.length - 1, 0))
+      /* 恢复章按真实 idx 在目录（存活章）中定位：软删章留下 idx 空洞后 current_chapter 既不是
+         目录行位置、也可能指向已删章 → 收敛到最近的存活章（向后优先，否则末章） */
+      const start = rows.some((r) => r.idx === b.current_chapter)
+        ? b.current_chapter
+        : (rows.find((r) => r.idx >= b.current_chapter) ?? rows[rows.length - 1])?.idx ?? 0
       chRef.current = { idx: start, title: b.chapter_label }
       setChIdx(start)
       note(start, b.progress, b.chapter_label)
+      setPct(b.progress)
+      restoreRef.current = b.progress > 0 ? { idx: start, pct: b.progress } : null
       const row = rows.length > 0 ? await getChapter(db, bookId, start) : null
       if (!alive) return
       blockYs.current = {}
       setLoaded([
         {
           idx: start,
-          title: row?.title ?? rows[start]?.title ?? '',
+          title: row?.title ?? rows.find((r) => r.idx === start)?.title ?? '',
           paras: dropJunkLines((row?.content ?? '').split('\n').filter((p: string) => p.trim().length > 0))
         }
       ])
@@ -146,8 +156,11 @@ export default function Reader(): React.JSX.Element | null {
       if (!t) return
       const label = t.title
       chRef.current = { idx, title: label }
+      /* 主动跳章一律置顶，丢弃打开书时尚未消费的恢复位置 */
+      restoreRef.current = null
       setChIdx(idx)
       note(idx, 0, label)
+      setPct(0)
       blockYs.current = {}
       setLoaded([])
       void loadBlock(idx).then((blk) => setLoaded([blk]))
@@ -253,6 +266,9 @@ export default function Reader(): React.JSX.Element | null {
         ref={scrollRef}
         onScroll={onScroll}
         scrollEventThrottle={120}
+        onLayout={(e) => {
+          viewHRef.current = e.nativeEvent.layout.height
+        }}
         contentContainerStyle={{
           paddingHorizontal: 22,
           paddingTop: insets.top + 16,
@@ -264,7 +280,21 @@ export default function Reader(): React.JSX.Element | null {
           <View
             key={b.idx}
             onLayout={(e) => {
-              blockYs.current[b.idx] = { y: e.nativeEvent.layout.y, h: e.nativeEvent.layout.height }
+              const { y, height } = e.nativeEvent.layout
+              blockYs.current[b.idx] = { y, h: height }
+              /* 打开书按保存的章内百分比定位（含 100%：停在章末，下滑即续读下一章）。
+                 只在首块首次布局时消费一次；之后的字号变化/连读追加重排不再触发 */
+              const pending = restoreRef.current
+              if (bi !== 0 || !pending || pending.idx !== b.idx) return
+              restoreRef.current = null
+              /* 等一帧：ScrollView 自身的 onLayout 与原生侧内容尺寸都要就位，过早 scrollTo 会被旧尺寸钳位 */
+              requestAnimationFrame(() => {
+                const vh = viewHRef.current
+                if (vh <= 0) return
+                const denom = Math.max(0, height - vh)
+                const target = y + denom * (pending.pct / 100)
+                if (target > 0) scrollRef.current?.scrollTo({ y: target, animated: false })
+              })
             }}
           >
             <Text

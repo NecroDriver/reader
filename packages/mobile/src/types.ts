@@ -23,6 +23,11 @@ export interface BookRow {
   sort_at: number
 }
 
+/** 书架行：books 行 + 已读章数（存活章中 idx <= current_chapter，由 listShelf 的 SQL 计算） */
+export interface ShelfBookRow extends BookRow {
+  read_chapters: number
+}
+
 export interface TocRow {
   idx: number
   title: string

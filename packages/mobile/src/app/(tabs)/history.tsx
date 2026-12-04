@@ -5,6 +5,7 @@ import { Link, useFocusEffect } from 'expo-router'
 import { useSQLiteContext } from 'expo-sqlite'
 import { usePrefs } from '../../theme'
 import { COVER_PALETTE, THEMES, type ThemeDef } from '../../types'
+import { readingProgress } from '../../readingProgress'
 import { listHistory, type HistoryRow } from '../../db'
 
 function fmtReadTime(ts: number): string {
@@ -129,12 +130,8 @@ function HistoryRowItem({ h, s }: { h: HistoryRow; s: ReturnType<typeof StyleShe
   const hasCover = h.cover_url !== '' && !failed
   const chars = Array.from(h.title.trim())
   const shown = chars.slice(0, 2)
-  const meta =
-    h.progress > 0
-      ? `${h.chapter_label || '阅读中'} · ${Math.round(h.progress)}%`
-      : h.total_chapters > 0
-        ? `共 ${h.total_chapters} 章`
-        : '未开始'
+  /* 与书架同语义：章节书「已读 N / M 章」，其他格式整体百分比 */
+  const meta = readingProgress(h, '未开始').text
   return (
     <Link href={`/book/${h.id}`} asChild>
       <Pressable

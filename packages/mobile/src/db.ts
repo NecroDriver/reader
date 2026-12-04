@@ -1,7 +1,11 @@
 import type { SQLiteDatabase } from 'expo-sqlite'
-import type { BookRow, TocRow } from './types'
+import type { BookRow, ShelfBookRow, TocRow } from './types'
 
 /** 书库的唯一数据源。未配对时为空库，配对同步后由桌面端权威重建。 */
+
+/** 已读章数：存活章中 idx <= current_chapter 的数量（目录行位置语义，软删章不计；章节书以外恒为 0） */
+const READ_CHAPTERS_SQL =
+  '(SELECT COUNT(*) FROM chapters c WHERE c.book_id = b.id AND c.deleted = 0 AND c.idx <= b.current_chapter)'
 
 /** 确保书库 schema 存在（空库首次打开时建表；IF NOT EXISTS 对老库无副作用） */
 export async function ensureSchema(db: SQLiteDatabase): Promise<void> {
@@ -51,12 +55,12 @@ export async function ensureSchema(db: SQLiteDatabase): Promise<void> {
   if (!have.has('cover_url')) await db.execAsync("ALTER TABLE books ADD COLUMN cover_url TEXT DEFAULT ''")
 }
 
-export async function listShelf(db: SQLiteDatabase): Promise<BookRow[]> {
-  return db.getAllAsync<BookRow>(
-    `SELECT id, title, author, format, cover_idx, cover_path, cover_url, progress, chapter_label,
-            total_chapters, current_chapter, sort_at
-       FROM books
-      ORDER BY last_read_at DESC, sort_at DESC, id DESC`
+export async function listShelf(db: SQLiteDatabase): Promise<ShelfBookRow[]> {
+  return db.getAllAsync<ShelfBookRow>(
+    `SELECT b.id, b.title, b.author, b.format, b.cover_idx, b.cover_path, b.cover_url, b.progress,
+            b.chapter_label, b.total_chapters, b.current_chapter, b.sort_at, ${READ_CHAPTERS_SQL} AS read_chapters
+       FROM books b
+      ORDER BY b.last_read_at DESC, b.sort_at DESC, b.id DESC`
   )
 }
 
@@ -248,17 +252,19 @@ export interface HistoryRow {
   chapter_label: string
   total_chapters: number
   current_chapter: number
+  /** 已读章数（与书架同语义） */
+  read_chapters: number
   last_read_at: number
 }
 
 /** 阅读历史（最近阅读优先，只含有阅读痕迹的书） */
 export async function listHistory(db: SQLiteDatabase): Promise<HistoryRow[]> {
   return db.getAllAsync<HistoryRow>(
-    `SELECT id, title, author, format, cover_idx, cover_url, progress, chapter_label,
-            total_chapters, current_chapter, last_read_at
-       FROM books
-      WHERE last_read_at > 0
-      ORDER BY last_read_at DESC
+    `SELECT b.id, b.title, b.author, b.format, b.cover_idx, b.cover_url, b.progress, b.chapter_label,
+            b.total_chapters, b.current_chapter, ${READ_CHAPTERS_SQL} AS read_chapters, b.last_read_at
+       FROM books b
+      WHERE b.last_read_at > 0
+      ORDER BY b.last_read_at DESC
       LIMIT 100`
   )
 }
