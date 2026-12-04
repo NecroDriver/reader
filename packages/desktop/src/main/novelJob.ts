@@ -30,7 +30,7 @@ export function getJob(bookId: number): NovelJobState {
 
 export interface NovelDbApi {
   getNovelSource(bookId: number): { tocUrl: string; cursorUrl: string } | null
-  listChapterUrls(bookId: number): { url: string; deleted: number; hasContent: number }[]
+  listChapterUrls(bookId: number): { url: string; title: string; deleted: number; hasContent: number }[]
   appendChapters(bookId: number, items: { url: string; title: string; content: string }[], startIndex: number): void
   countChapters(bookId: number): number
   getChapterIdxByUrl(bookId: number, url: string): number | null
@@ -74,12 +74,19 @@ export async function crawlNovel(bookId: number): Promise<NovelJobState> {
     if (toc.coverUrl) dbApi.setNovelCoverUrl(bookId, toc.coverUrl)
     const tocUrls = new Set(toc.chapters.map((c) => c.url))
     const tocPos = new Map(toc.chapters.map((c, i) => [c.url, i]))
-    const existing = new Map(dbApi.listChapterUrls(bookId).map((c) => [c.url, c]))
+    const existingRows = dbApi.listChapterUrls(bookId)
+    const existing = new Map(existingRows.map((c) => [c.url, c]))
+    // 站点改了章节 URL（或旧库章没存 url）时，同标题且已有内容的章视为已存在 → 不重抓成重复章
+    const keptTitles = new Set(
+      existingRows.filter((c) => !c.deleted && c.hasContent && c.title).map((c) => normalizeChapterTitle(c.title))
+    )
     const todo: { url: string; title: string }[] = []
     for (const ch of toc.chapters) {
       const ex = existing.get(ch.url)
       if (ex && (ex.deleted || ex.hasContent)) continue
-      todo.push({ url: ch.url, title: normalizeChapterTitle(ch.title) })
+      const title = normalizeChapterTitle(ch.title)
+      if (keptTitles.has(title)) continue
+      todo.push({ url: ch.url, title })
     }
     state.total = todo.length
     state.done = 0

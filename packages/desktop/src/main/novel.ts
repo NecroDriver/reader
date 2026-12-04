@@ -23,9 +23,15 @@ export interface TocParseResult {
   coverUrl?: string
 }
 
-/** 章节链接文本判定（比 CH_RE 宽：目录页允许更长标题） */
+/** 章节链接文本判定（比 CH_RE 宽：目录页允许更长标题；标题可含空格/「(求月票)」等后缀） */
 const CH_LINK_RE =
-  /^\s*(第[0-9零〇一二三四五六七八九十百千万两]{1,12}[章节卷回部集话話](?:[\s:：、.．\-—·]{0,3}\S{0,30})?|序章|楔子|引子|尾声|终章|后记|番外\S{0,24}|chapter\s*\d+|第\s*\d+\s*话)\s*$/i
+  /^\s*(第[0-9零〇一二三四五六七八九十百千万两]{1,12}[章节卷回部集话話](?:[\s:：、.．\-—·]{0,3}.{0,48})?|序章|楔子|引子|尾声|终章|后记|番外.{0,40}|chapter\s*\d+|第\s*\d+\s*话)\s*$/i
+
+/**
+ * 「849、董行首赎身」式章题：阿拉伯数字 + 顿号/逗号 + 标题（速读谷《青山》164~188 章、849 章起改用的格式）。
+ * 单独看太弱（榜单「1、书名」也长这样），只在与「第N章」同目录容器内才当章（见 parseTocHtml）。
+ */
+const CH_ENUM_RE = /^\d{1,5}[、，,]\s*\S.{0,38}$/
 
 /** 目录页 CTA 按钮文案（「开始阅读」等按钮与真实章链同 URL，先出现会把真章名挤掉） */
 const TOC_CTA_RE =
@@ -47,9 +53,16 @@ export function fetchBuffer(url: string, timeoutMs = 20000): Promise<Buffer> {
 export const MOZHI_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 MozhiReader/0.1'
 
-/** 剥 HTML 实体与空白 */
+/** 数字实体解码（超出码点范围的保持原样，避免 fromCodePoint 抛错） */
+function decodeNumEntity(whole: string, code: number): string {
+  return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+}
+
+/** 剥 HTML 实体与空白（linkedom 不解码文本节点里的实体：「&#39;」「&nbsp;」会原样留在标题里） */
 function cleanText(s: string): string {
   return s
+    .replace(/&#(\d+);/g, (whole, n: string) => decodeNumEntity(whole, Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (whole, n: string) => decodeNumEntity(whole, parseInt(n, 16)))
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
@@ -60,15 +73,41 @@ function cleanText(s: string): string {
 }
 
 /**
+ * 目录容器：覆盖 ≥90% 命中章链的最深公共祖先。
+ * 容忍少量章链散落在容器外（页顶「最新章节」预览块），取最深而非最近公共祖先。
+ */
+function tocContainer(els: Element[]): Element | null {
+  if (els.length === 0) return null
+  const need = Math.ceil(els.length * 0.9)
+  const counts = new Map<Element, number>()
+  for (const el of els) {
+    for (let p = el.parentElement; p; p = p.parentElement) counts.set(p, (counts.get(p) ?? 0) + 1)
+  }
+  let best: Element | null = null
+  let bestDepth = -1
+  for (const [el, n] of counts) {
+    if (n < need) continue
+    let depth = 0
+    for (let p: Element | null = el; p; p = p.parentElement) depth++
+    if (depth > bestDepth) {
+      best = el
+      bestDepth = depth
+    }
+  }
+  return best
+}
+
+/**
  * 解析目录页 → 章节列表。通用启发式：
  * ① 文本命中章节模式的同域链接 ≥10 且占有效链接 ≥30% → 直接取命中集
+ *    （同目录容器内的「N、标题」式章题一并收）
  * ② 否则取「包含链接最多的公共父容器」的直系链接（纯标题型目录）
  */
 export function parseTocHtml(html: string, baseUrl: string): TocParseResult {
   const { document } = parseHTML(html)
   const origin = new URL(baseUrl).origin
-  const seen = new Set<string>()
-  const all: TocChapter[] = []
+  // 同 URL 多次出现（页顶「最新章节」预览块 + 目录列表）先都留着，选出目录容器后再按容器取舍
+  const all: (TocChapter & { el: Element })[] = []
   for (const a of Array.from(document.querySelectorAll('a[href]'))) {
     const href = (a as HTMLAnchorElement).getAttribute('href') ?? ''
     if (!href || href.startsWith('javascript:') || href.startsWith('#')) continue
@@ -80,22 +119,31 @@ export function parseTocHtml(html: string, baseUrl: string): TocParseResult {
     }
     if (abs.origin !== origin) continue
     const text = cleanText((a as HTMLAnchorElement).textContent ?? '')
-    if (text.length < 2 || text.length > 64) continue
+    if (text.length < 2 || text.length > 80) continue
     if (TOC_CTA_RE.test(text)) continue
-    if (seen.has(abs.href)) {
-      // 同 URL 再次出现且新标题更像章名（旧的是标签文案）→ 升级标题
-      const prev = all.find((c) => c.url === abs.href)
-      if (prev && !CH_LINK_RE.test(prev.title) && CH_LINK_RE.test(text)) prev.title = text
-      continue
-    }
-    seen.add(abs.href)
-    all.push({ url: abs.href, title: text })
+    all.push({ url: abs.href, title: text, el: a as Element })
   }
 
   let chapters: TocChapter[] = []
   const hit = all.filter((c) => CH_LINK_RE.test(c.title))
   if (hit.length >= 10 && hit.length >= all.length * 0.3) {
-    chapters = hit
+    // 「849、董行首赎身」式章题与「第N章」混排：只收与命中章同目录容器（覆盖 ≥90% 命中章的最深祖先）的条目
+    const root = tocContainer(hit.map((c) => c.el))
+    const inRoot = (c: { el: Element }): boolean => !!root && root.contains(c.el)
+    const picked = new Map<string, TocChapter & { inRoot: boolean }>()
+    for (const c of all) {
+      const inside = inRoot(c)
+      if (!CH_LINK_RE.test(c.title) && !(CH_ENUM_RE.test(c.title) && inside)) continue
+      const prev = picked.get(c.url)
+      if (!prev) {
+        picked.set(c.url, { url: c.url, title: c.title, inRoot: inside })
+        continue
+      }
+      // 同 URL 重复且只有这次出现在目录容器内 → 以容器内这条为准
+      // （预览块在容器外：其「N、标题」式章题被排除，若保留它会把容器内的真章挤掉）
+      if (inside && !prev.inRoot) picked.set(c.url, { url: c.url, title: c.title, inRoot: true })
+    }
+    chapters = Array.from(picked.values()).map(({ url, title }) => ({ url, title }))
   } else if (all.length >= 10) {
     // 父容器聚合：链接最多的父节点
     const counts = new Map<Element, number>()
@@ -198,7 +246,12 @@ export function parseTocHtml(html: string, baseUrl: string): TocParseResult {
   author = author
     .replace(/(更新时间|最新章节?|最新三章节|最后更新|发表时间|状态|分类|字数|点击|推荐|收藏|入库|连载|完结|授权|签约|来源|责编).*/,'')
     .slice(0, 16)
-  return { bookTitle, author, chapters: orderChapters(chapters), coverUrl: coverUrl || undefined }
+  return {
+    bookTitle,
+    author,
+    chapters: orderChapters(chapters.map(({ url, title }) => ({ url, title }))),
+    coverUrl: coverUrl || undefined
+  }
 }
 
 /* ---------- 目录排序 ---------- */
@@ -207,9 +260,11 @@ const CN_DIGIT: Record<string, number> = {
   零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9
 }
 
-/** 「第一千三百三十一章 太阴南教的教主」→ 1331；非第X章式标题返回 null */
+/** 「第一千三百三十一章 太阴南教的教主」→ 1331，「849、董行首赎身」→ 849；其它标题返回 null */
 export function parseChNum(title: string): number | null {
-  const m = title.match(/第\s*([0-9零〇一二三四五六七八九十百千万两]+)\s*[章节卷回部集话話]/)
+  const m =
+    title.match(/第\s*([0-9零〇一二三四五六七八九十百千万两]+)\s*[章节卷回部集话話]/) ??
+    title.match(/^(\d{1,5})[、，,]/)
   if (!m) return null
   const s = m[1]
   if (/^[0-9]+$/.test(s)) return parseInt(s, 10)
