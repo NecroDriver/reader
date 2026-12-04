@@ -4,10 +4,13 @@ export interface Book {
   author: string
   format: string
   coverIdx: number
+  /** 章内阅读百分比（0..100）；章节书的整体进度看 readChapters / totalChapters */
   progress: number
   chapterLabel: string
   totalChapters: number
   currentChapter: number
+  /** 已读章数：存活章中 idx <= currentChapter 的数量（章节书以外为 0） */
+  readChapters: number
   originPath: string
   coverPath: string
   coverUrl: string
@@ -25,7 +28,9 @@ export interface BookDetail {
   progress: number
   chapterLabel: string
   totalChapters: number
+  currentChapter: number
   chapterCount: number
+  readChapters: number
   createdAt: string
 }
 export interface OpenedBook {
@@ -109,6 +114,7 @@ export interface HistoryItem {
   chapterLabel: string
   totalChapters: number
   currentChapter: number
+  readChapters: number
   lastReadAt: number
 }
 

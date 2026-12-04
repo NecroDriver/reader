@@ -12,6 +12,7 @@ function mapBook(r: any) {
     chapterLabel: r.chapter_label,
     totalChapters: r.total_chapters ?? 0,
     currentChapter: r.current_chapter ?? 0,
+    readChapters: r.read_chapters ?? 0,
     originPath: r.origin_path ?? '',
     coverPath: (r.cover_path ?? '') as string,
     coverUrl: (r.cover_url ?? '') as string
@@ -38,6 +39,7 @@ export interface HistoryItem {
   chapterLabel: string
   totalChapters: number
   currentChapter: number
+  readChapters: number
   lastReadAt: number
 }
 
@@ -115,6 +117,7 @@ const api = {
       chapterLabel: String(r.chapterLabel),
       totalChapters: Number(r.totalChapters),
       currentChapter: Number(r.currentChapter),
+      readChapters: Number(r.readChapters ?? 0),
       lastReadAt: Number(r.lastReadAt)
     }))
   },
@@ -172,7 +175,9 @@ const api = {
       progress: d.progress,
       chapterLabel: d.chapterLabel,
       totalChapters: d.totalChapters,
+      currentChapter: d.currentChapter ?? 0,
       chapterCount: d.chapterCount,
+      readChapters: d.readChapters ?? 0,
       createdAt: d.createdAt
     }
   },

@@ -279,7 +279,7 @@ button { font-family: inherit; color: inherit; }
   margin-top: var(--sp-2); height: 3px;
   background: var(--line); border-radius: 2px; overflow: hidden;
 }
-.card .progress i { display: block; height: 100%; background: var(--seal); }
+.card .progress i { display: block; height: 100%; min-width: 3px; background: var(--seal); }
 
 /* ---------- 占位面板（卷二/卷三） ---------- */
 .placeholder {
@@ -791,8 +791,8 @@ body.dropping .drop-overlay { display: flex; }
 /* 代理设置行 */
 .proxy-row { align-items: flex-end; gap: var(--sp-4); }
 .proxy-row .sf-field { flex: 2 1 260px; }
-/* 未读章节强调（书卡 meta 内） */
-.card-meta .meta-unread { color: var(--seal); font-weight: 600; }
+/* 已读章数强调（书卡 meta「已读 N / M 章」） */
+.card-meta .meta-read { color: var(--seal); font-weight: 600; font-family: var(--font-latin); }
 /* 同步进度（书架/订阅页头部） */
 .sync-progress { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-width: 420px; }
 .sync-progress .progress { height: 4px; }

@@ -5,10 +5,14 @@ import LoginScreen from './LoginScreen'
 import LanSyncPanel from './LanSyncPanel'
 import SliderSwitch from './SliderSwitch'
 import { setupDevMock } from './devMock'
+import { hasStartedReading, isChapteredFormat, readChaptersOf, readingProgress } from './readingProgress'
 import type { Book, HistoryItem, ImportOutcome, NovelJobState, PullLogEntry, Shelf, StoreResultItem, ViewName } from './types'
 import pkg from '../../../package.json'
 
 const APP_VERSION: string = pkg.version
+
+/** 书架卡进度条：章节书按已读章 / 全部章，其余格式按整体阅读百分比 */
+const cardProgressPct = (b: Book): number => readingProgress(b).pct
 
 type Theme = 'paper' | 'sepia' | 'green' | 'ink'
 
@@ -762,18 +766,18 @@ function LibraryAppInner({ onLogout }: { onLogout: () => void }) {
                         }
                         if (job && job.status === 'paused') return `已暂停 · ${job.done}/${job.total || '?'} 章`
                         if (b.originPath || b.format === 'NOVEL') {
-                          if (b.progress > 0) {
-                            const unreadCh =
-                              b.totalChapters > 0 && b.currentChapter >= 0
-                                ? b.totalChapters - b.currentChapter - 1
-                                : 0
+                          // 章节书：整体进度 = 已读章 / 全部章（单章百分比只在阅读页展示）
+                          if (isChapteredFormat(b.format)) {
+                            if (!hasStartedReading(b) || b.totalChapters <= 0) {
+                              return b.totalChapters > 0 ? `共 ${b.totalChapters} 章` : '未读'
+                            }
                             return (
                               <>
-                                {`${b.chapterLabel || ''} ${Math.round(b.progress)}%`}
-                                {unreadCh > 0 && <span className="meta-unread"> · {unreadCh} 章未读</span>}
+                                已读 <span className="meta-read">{readChaptersOf(b)}</span> / {b.totalChapters} 章
                               </>
                             )
                           }
+                          if (b.progress > 0) return `${b.chapterLabel || ''} ${Math.round(b.progress)}%`
                           return b.totalChapters > 0 ? `共 ${b.totalChapters} 章` : '未读'
                         }
                         return '即将支持'
@@ -788,9 +792,9 @@ function LibraryAppInner({ onLogout }: { onLogout: () => void }) {
                         />
                       </div>
                     )}
-                    {(novelJobs[b.id]?.status ?? '') !== 'running' && b.progress > 0 && (
+                    {(novelJobs[b.id]?.status ?? '') !== 'running' && cardProgressPct(b) > 0 && (
                       <div className="progress">
-                        <i style={{ width: `${b.progress}%` }} />
+                        <i style={{ width: `${cardProgressPct(b)}%` }} />
                       </div>
                     )}
                     <button
@@ -1027,13 +1031,7 @@ function LibraryAppInner({ onLogout }: { onLogout: () => void }) {
                         <HistoryCover item={h} />
                         <span className="history-info">
                           <strong>{h.title}</strong>
-                          <em>
-                            {h.progress > 0
-                              ? `${h.chapterLabel || '阅读中'} · ${Math.round(h.progress)}%`
-                              : h.totalChapters > 0
-                                ? `共 ${h.totalChapters} 章`
-                                : '未开始'}
-                          </em>
+                          <em>{readingProgress(h, '未开始').text}</em>
                         </span>
                         <span className="history-time">{fmtReadTime(h.lastReadAt)}</span>
                       </button>

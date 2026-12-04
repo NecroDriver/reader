@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { JSX } from 'react'
+import { hasStartedReading, isChapteredFormat, readChaptersOf } from './readingProgress'
 import type { BookDetail } from './types'
 
 /** 封面 src：mozhi-cover: 协议（Electron）；devMock 直接用 http 路径 */
@@ -256,9 +257,15 @@ export default function BookDetailModal({ bookId, onClose, onChanged }: Props): 
               <div className="meta-line">
                 <dt>进度</dt>
                 <dd>
-                  {detail.progress > 0
-                    ? `${Math.round(detail.progress)}%${detail.chapterLabel ? ` · ${detail.chapterLabel}` : ''}`
-                    : '未开始'}
+                  {isChapteredFormat(detail.format)
+                    ? hasStartedReading(detail)
+                      ? `已读 ${readChaptersOf(detail)} / ${detail.totalChapters} 章${
+                          detail.chapterLabel ? ` · ${detail.chapterLabel}` : ''
+                        }`
+                      : '未开始'
+                    : detail.progress > 0
+                      ? `${Math.round(detail.progress)}%${detail.chapterLabel ? ` · ${detail.chapterLabel}` : ''}`
+                      : '未开始'}
                 </dd>
               </div>
               <div className="meta-line">

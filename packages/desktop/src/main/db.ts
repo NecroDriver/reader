@@ -47,10 +47,18 @@ export interface SourceRow {
   last_count: number
   enabled: number
 }
+/** 书架行：books 行 + 已读章数（见 READ_CHAPTERS_SQL） */
+export interface ShelfBookRow extends BookRow {
+  read_chapters: number
+}
 export interface Shelf {
-  books: BookRow[]
+  books: ShelfBookRow[]
   last_sync_at: string
 }
+
+/** 已读章数：存活章中 idx <= current_chapter 的数量（目录行位置语义，软删章不计；章节书以外恒为 0） */
+const READ_CHAPTERS_SQL =
+  '(SELECT COUNT(*) FROM chapters c WHERE c.book_id = b.id AND c.deleted = 0 AND c.idx <= b.current_chapter)'
 
 let db: Database.Database | null = null
 
@@ -282,7 +290,12 @@ export function getShelf(): Shelf {
     .prepare("SELECT value FROM settings WHERE key = 'last_sync_at'")
     .get() as { value: string } | undefined
   return {
-    books: d.prepare('SELECT * FROM books ORDER BY last_read_at DESC, sort_at DESC').all() as BookRow[],
+    books: d
+      .prepare(
+        `SELECT b.*, ${READ_CHAPTERS_SQL} AS read_chapters
+          FROM books b ORDER BY b.last_read_at DESC, b.sort_at DESC`
+      )
+      .all() as ShelfBookRow[],
     last_sync_at: sync?.value ?? '—'
   }
 }
@@ -399,13 +412,18 @@ export function openBook(bookId: number): OpenedBook | null {
   const toc = d
     .prepare('SELECT idx, title, dup FROM chapters WHERE book_id = ? AND deleted = 0 ORDER BY idx')
     .all(bookId) as { idx: number; title: string; dup: number }[]
+  // 软删章后 current_chapter 可能指向已删 idx：收敛到最近的存活章，避免阅读页空白/显示「0 / N」
+  let currentChapter = b.current_chapter
+  if (toc.length && !toc.some((t) => t.idx === currentChapter)) {
+    currentChapter = (toc.find((t) => t.idx >= currentChapter) ?? toc[toc.length - 1]).idx
+  }
   return {
     id: b.id,
     title: b.title,
     author: b.author,
     format: b.format,
     totalChapters: toc.length,
-    currentChapter: b.current_chapter,
+    currentChapter,
     progress: b.progress,
     cfi: b.cfi ?? '',
     toc: toc.map((t) => ({ idx: t.idx, title: t.title, dup: t.dup === 1 }))
@@ -800,10 +818,10 @@ export function getNovelSource(bookId: number): NovelSourceRow | undefined {
     | undefined
 }
 
-export function listChapterUrls(bookId: number): { url: string; deleted: number; hasContent: number }[] {
+export function listChapterUrls(bookId: number): { url: string; title: string; deleted: number; hasContent: number }[] {
   return getDb()
-    .prepare("SELECT url, deleted, CASE WHEN content != '' THEN 1 ELSE 0 END AS hasContent FROM chapters WHERE book_id = ?")
-    .all(bookId) as { url: string; deleted: number; hasContent: number }[]
+    .prepare("SELECT url, title, deleted, CASE WHEN content != '' THEN 1 ELSE 0 END AS hasContent FROM chapters WHERE book_id = ?")
+    .all(bookId) as { url: string; title: string; deleted: number; hasContent: number }[]
 }
 
 export function appendChapters(
@@ -1110,7 +1128,10 @@ export interface BookDetail {
   progress: number
   chapterLabel: string
   totalChapters: number
+  currentChapter: number
   chapterCount: number
+  /** 已读章数（存活章中 idx <= current_chapter，与书架一致） */
+  readChapters: number
   createdAt: string
 }
 
@@ -1123,8 +1144,10 @@ export function getBookDetail(bookId: number): BookDetail | null {
     .prepare('SELECT toc_url FROM novel_sources WHERE book_id = ?')
     .get(bookId) as { toc_url: string } | undefined
   const cc = d
-    .prepare('SELECT COUNT(*) AS n FROM chapters WHERE book_id = ? AND deleted = 0')
-    .get(bookId) as { n: number }
+    .prepare(
+      'SELECT COUNT(*) AS n, SUM(idx <= ?) AS read FROM chapters WHERE book_id = ? AND deleted = 0'
+    )
+    .get(b.current_chapter, bookId) as { n: number; read: number | null }
   return {
     id: b.id,
     title: b.title,
@@ -1138,7 +1161,9 @@ export function getBookDetail(bookId: number): BookDetail | null {
     progress: b.progress,
     chapterLabel: b.chapter_label,
     totalChapters: b.total_chapters,
+    currentChapter: b.current_chapter,
     chapterCount: cc.n,
+    readChapters: Number(cc.read ?? 0),
     createdAt: b.created_at
   }
 }
@@ -1247,6 +1272,7 @@ export interface ReadHistoryRow {
   chapterLabel: string
   totalChapters: number
   currentChapter: number
+  readChapters: number
   lastReadAt: number
 }
 
@@ -1254,8 +1280,8 @@ export function listReadHistory(limit = 60): ReadHistoryRow[] {
   const rows = getDb()
     .prepare(
       `SELECT id, title, author, format, cover_idx, cover_path, cover_url, origin_path, progress, chapter_label,
-              total_chapters, current_chapter, last_read_at
-       FROM books WHERE last_read_at > 0 ORDER BY last_read_at DESC LIMIT ?`
+              total_chapters, current_chapter, last_read_at, ${READ_CHAPTERS_SQL} AS read_chapters
+       FROM books b WHERE b.last_read_at > 0 ORDER BY b.last_read_at DESC LIMIT ?`
     )
     .all(limit) as Record<string, unknown>[]
   return rows.map((r) => ({
@@ -1271,6 +1297,7 @@ export function listReadHistory(limit = 60): ReadHistoryRow[] {
     chapterLabel: String(r.chapter_label),
     totalChapters: Number(r.total_chapters),
     currentChapter: Number(r.current_chapter),
+    readChapters: Number(r.read_chapters),
     lastReadAt: Number(r.last_read_at)
   }))
 }

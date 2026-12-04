@@ -191,6 +191,13 @@ const MOCK_NOVEL_COVER =
     </svg>`
   )
 
+/** 已读章数：与 SQL 语义一致（存活章 idx <= currentChapter；章节书以外为 0） */
+function mockReadChapters(id: number, cur: number): number {
+  if (id === 301) return novelChapters.filter((c) => !c.deleted && c.idx <= cur).length
+  if (id === 201) return Array.from({ length: 3287 }, (_, i) => i).filter((i) => !deleted201.has(i) && i <= cur).length
+  return 0
+}
+
 function shelf(): Shelf {
   return {
     books: [
@@ -202,17 +209,20 @@ function shelf(): Shelf {
       { id: 2, title: '呐喊', author: '鲁迅', format: 'EPUB', coverIdx: 0, progress: 0, chapterLabel: '', totalChapters: 0, currentChapter: 0, originPath: '' },
       { id: 3, title: '世说新语', author: '刘义庆', format: 'EPUB', coverIdx: 3, progress: 0, chapterLabel: '', totalChapters: 0, currentChapter: 0, originPath: '' },
       { id: 4, title: '浮生六记', author: '沈复', format: 'EPUB', coverIdx: 4, progress: 100, chapterLabel: '卷六', totalChapters: 0, currentChapter: 0, originPath: '' }
-    ].filter((b) => !deletedBooks.has(b.id)).map((b) => {
-      const e = mockBookEdits.get(b.id)
-      const cover = mockCovers.get(b.id)
-      return {
-        ...b,
-        title: e?.title ?? b.title,
-        author: e?.author ?? b.author,
-        coverPath: cover ?? '',
-        coverUrl: b.id === 301 ? MOCK_NOVEL_COVER : ''
-      }
-    }),
+    ]
+      .filter((b) => !deletedBooks.has(b.id))
+      .map((b) => {
+        const e = mockBookEdits.get(b.id)
+        const cover = mockCovers.get(b.id)
+        return {
+          ...b,
+          title: e?.title ?? b.title,
+          author: e?.author ?? b.author,
+          coverPath: cover ?? '',
+          coverUrl: b.id === 301 ? MOCK_NOVEL_COVER : '',
+          readChapters: mockReadChapters(b.id, b.currentChapter)
+        }
+      }),
     lastSyncAt: lastSync
   }
 }
@@ -401,6 +411,7 @@ export function setupDevMock(): void {
               chapterLabel: b.chapterLabel,
               totalChapters: b.totalChapters,
               currentChapter: b.currentChapter,
+              readChapters: b.readChapters,
               lastReadAt
             }
           })
@@ -435,7 +446,9 @@ export function setupDevMock(): void {
         progress: b.progress,
         chapterLabel: b.chapterLabel,
         totalChapters: b.totalChapters,
+        currentChapter: b.currentChapter,
         chapterCount,
+        readChapters: b.readChapters,
         createdAt: '2026-11-20 10:24'
       })
     },
