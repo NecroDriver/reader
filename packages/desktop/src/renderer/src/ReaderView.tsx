@@ -37,6 +37,10 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
   const saveTimer = useRef<number | null>(null)
   const pendingSave = useRef(false)
   const lastLocRef = useRef({ idx: 0, pct: 0, label: '', cfi: '' })
+  /* 打开书时待恢复的位置（章 idx + 章内百分比）：只在本书首次载入该章时消费一次；
+     loadedChRef 记录已载入的章 idx，用于区分「切章」（置顶）与「元数据刷新」（保持滚动） */
+  const restoreRef = useRef<{ idx: number; pct: number } | null>(null)
+  const loadedChRef = useRef<number | null>(null)
 
   const isTxt = book?.format === 'TXT' || book?.format === 'MD'
   const isEpub = book?.format === 'EPUB'
@@ -62,6 +66,8 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
     let alive = true
     window.mozhi?.openBook(bookId).then((b) => {
       if (!alive || !b) return
+      restoreRef.current = { idx: b.currentChapter, pct: b.progress }
+      loadedChRef.current = null
       setBook(b)
       setChIdx(b.currentChapter)
       setPct(b.progress)
@@ -88,14 +94,24 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
         const title = book.toc.find((t) => t.idx === chIdx)?.title ?? ''
         setParas(dropJunkLines(dropTitlePara(title, ch.content.split('\n'))))
       }
-      // 章切换后恢复滚动：同章用 pct，新章置顶（双 rAF 等待 React 提交与布局）
+      // 滚动定位（双 rAF 等待 React 提交与布局）：
+      //  - 首次载入且有待恢复位置 → 滚到保存的章内百分比（含 100%：停在章末，接着点下一章）
+      //  - 切章 → 置顶
+      //  - 仅元数据刷新（抓取完成/编辑重载，章未变）→ 保持当前滚动
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
+          if (!alive) return
           const el = scrollRef.current
           if (!el) return
-          el.scrollTop = 0
-          if (chIdx === book.currentChapter && book.progress > 0 && book.progress < 100) {
-            el.scrollTop = (el.scrollHeight - el.clientHeight) * (book.progress / 100)
+          const pending = restoreRef.current
+          const chapterChanged = loadedChRef.current !== chIdx
+          loadedChRef.current = chIdx
+          if (pending && pending.idx === chIdx) {
+            restoreRef.current = null
+            const denom = el.scrollHeight - el.clientHeight
+            el.scrollTop = denom > 0 ? denom * (pending.pct / 100) : 0
+          } else if (chapterChanged) {
+            el.scrollTop = 0
           }
         })
       )
@@ -147,6 +163,12 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookId, isNovel])
 
+  /* 程序化切章（目录/翻章/删除后重定位/重抓）：目标章一律置顶，不再消费旧的待恢复位置 */
+  const jumpTo = useCallback((idx: number): void => {
+    restoreRef.current = null
+    setChIdx(idx)
+  }, [])
+
   /* 章节重载（编辑/删除/合并后）：沿用 chIdx 重新拉内容与 toc */
   const reloadChapter = useCallback(() => {
     if (!book) return
@@ -156,10 +178,10 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
       // 若当前章已被软删/越界，跳到有效章
       if (!b.toc.some((t) => t.idx === chIdx)) {
         const next = b.toc.find((t) => t.idx >= chIdx) ?? b.toc[b.toc.length - 1]
-        if (next) setChIdx(next.idx)
+        if (next) jumpTo(next.idx)
       }
     })
-  }, [book, chIdx])
+  }, [book, chIdx, jumpTo])
 
   /* 字号/行距持久化 + CSS 变量 */
   useEffect(() => {
@@ -212,13 +234,14 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
 
   const goChapter = useCallback(
     (idx: number) => {
-      if (!book || idx < 0 || idx > book.totalChapters - 1) return
+      // 以真实 idx 是否在目录（存活章）为准：软删章留下 idx 空洞后，末章 idx 会大于 totalChapters-1
+      if (!book || !book.toc.some((x) => x.idx === idx)) return
       const t = book.toc.find((x) => x.idx === idx)?.title ?? ''
-      setChIdx(idx)
+      jumpTo(idx)
       noteLoc(idx, 0, t)
       setTocOpen(false)
     },
-    [book, noteLoc]
+    [book, jumpTo, noteLoc]
   )
   /** 按目录行位置跳章：软删空洞书的相邻行 ≠ idx±1，必须走 toc 数组 */
   const goChapterByPos = useCallback(
@@ -307,7 +330,7 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
       window.mozhi?.openBook(bookId).then((b) => {
         if (b) {
           setBook(b)
-          setChIdx(b.currentChapter)
+          jumpTo(b.currentChapter)
           setPct(b.progress)
         }
       })
@@ -448,7 +471,7 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
                 上一章
               </button>
               <span className="ch-pos">
-                {chPos + 1} / {book.totalChapters}
+                {chPos + 1} / {book.totalChapters} · {pct}%
               </span>
               {canEditChapter && !editing && (
                 <button className="btn ghost" onClick={startEdit} title="编辑本章内容（清洗广告/错字）">
@@ -590,7 +613,7 @@ export default function ReaderView({ bookId, theme, onThemeChange, onExit, onToa
               window.mozhi?.openBook(book.id).then((b) => {
                 if (!b) return
                 setBook(b)
-                setChIdx(newIdx)
+                jumpTo(newIdx)
                 noteLoc(newIdx, 0, title)
               })
             })

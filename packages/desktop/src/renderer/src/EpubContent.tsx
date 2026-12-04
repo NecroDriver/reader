@@ -94,7 +94,8 @@ export default function EpubContent({
         setReady(true)
         if (book.cfi) {
           await v.init({ lastLocation: book.cfi })
-        } else if (book.progress > 0 && book.progress < 100) {
+        } else if (book.progress > 0) {
+          // 按整体百分比定位（含 100%：停在书末）
           await v.init({})
           await v.goToFraction(book.progress / 100)
         } else {
