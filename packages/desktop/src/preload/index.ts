@@ -178,7 +178,8 @@ const api = {
       currentChapter: d.currentChapter ?? 0,
       chapterCount: d.chapterCount,
       readChapters: d.readChapters ?? 0,
-      createdAt: d.createdAt
+      createdAt: d.createdAt,
+      siteUpdatedAt: d.siteUpdatedAt ?? ''
     }
   },
   updateBook: (
@@ -193,12 +194,14 @@ const api = {
 
   /* 同步记录 + 更新全部 */
   getPullLogs: (): Promise<
-    { at: string; name: string; added: number; ok: boolean; error?: string }[]
+    { at: string; name: string; added: number; ok: boolean; error?: string; note?: string; detail?: string }[]
   > => ipcRenderer.invoke('sync:getLogs'),
   updateAllNovels: (): Promise<{
     checked: number
     updatedBooks: number
     addedChapters: number
+    /** 各书源目录页标示的更新时间（无新章节时给用户参考） */
+    sources: { id: number; title: string; siteUpdatedAt: string }[]
   }> => ipcRenderer.invoke('novels:updateAll'),
 
   /* 设置与数据管理 */
@@ -242,6 +245,22 @@ const api = {
   resumeNovel: (bookId: number): Promise<NovelJob | null> => ipcRenderer.invoke('novel:resume', bookId),
   recrawlNovel: (bookId: number): Promise<NovelJob | null> => ipcRenderer.invoke('novel:recrawl', bookId),
   novelStatus: (bookId: number): Promise<NovelJob | null> => ipcRenderer.invoke('novel:status', bookId),
+  /** 换源：把在线小说的目录页换成新地址，已有章节不重抓、只补缺的 */
+  changeNovelSource: (
+    bookId: number,
+    tocUrl: string
+  ): Promise<{ ok: boolean; error?: string; title?: string; chapters?: number; todo?: number }> =>
+    ipcRenderer.invoke('novel:changeSource', bookId, tocUrl),
+  /** 手动换源第一步：解析新目录页，拿到自动匹配出的补抓清单与建议落位 */
+  previewNovelSource: (bookId: number, tocUrl: string): Promise<SourcePreview> =>
+    ipcRenderer.invoke('novel:previewSource', bookId, tocUrl),
+  /** 手动换源第二步：按用户确认的计划换目录地址并补抓 */
+  applyNovelSource: (
+    bookId: number,
+    tocUrl: string,
+    plan: SourceApplyPlan
+  ): Promise<{ ok: boolean; error?: string; title?: string; chapters?: number; todo?: number }> =>
+    ipcRenderer.invoke('novel:applySource', bookId, tocUrl, plan),
   renameNovel: (bookId: number, title: string, author: string): Promise<boolean> =>
     ipcRenderer.invoke('novel:renameBook', bookId, title, author),
   exportNovel: (
@@ -415,6 +434,36 @@ export interface NovelJob {
   total: number
   currentTitle: string
   error?: string
+}
+
+/** 换源预览里的一个待补章：at = 建议插到库里第几章之前（null = 追加到末尾） */
+export interface SourcePlanItem {
+  url: string
+  title: string
+  at: number | null
+  prevTitle: string
+  nextTitle: string
+  /** 以前换源时被取消勾选过（这次默认仍不勾） */
+  skipped: boolean
+}
+
+/** 换源预览：新目录 + 自动匹配出的补抓清单 + 库里现有章节 */
+export interface SourcePreview {
+  ok: boolean
+  error?: string
+  title?: string
+  tocCount: number
+  matched: number
+  siteUpdatedAt: string
+  coverUrl: string
+  items: SourcePlanItem[]
+  library: { idx: number; title: string }[]
+}
+
+/** 用户确认后的换源计划：items = 要补抓的章及落位；skip = 取消勾选、以后也不再补的目录地址 */
+export interface SourceApplyPlan {
+  items: { url: string; at: number | null }[]
+  skip: string[]
 }
 
 contextBridge.exposeInMainWorld('mozhi', api)

@@ -47,6 +47,12 @@ import {
   closeDb,
   listOnlineBookIds,
   setNovelCoverUrl,
+  setNovelSiteUpdatedAt,
+  getNovelSiteUpdatedAt,
+  updateNovelTocUrl,
+  listNovelSkips,
+  addNovelSkips,
+  removeNovelSkips,
   listReadHistory
 } from './db'
 import {
@@ -68,7 +74,11 @@ import {
   pauseNovel,
   resumeNovel,
   getJob,
-  updateAllNovels
+  updateAllNovels,
+  changeNovelSource,
+  previewNovelSource,
+  applyNovelSource,
+  type SourceApplyPlan
 } from './novelJob'
 import {
   bindCloseToTray,
@@ -396,7 +406,33 @@ void (async (): Promise<void> => {
     updateNovelProgress,
     setBookChapterCount,
     listOnlineBookIds,
-    setNovelCoverUrl
+    setNovelCoverUrl,
+    setNovelSiteUpdatedAt,
+    getNovelSiteUpdatedAt,
+    getBookTitle: getBookTitleById,
+    updateNovelTocUrl,
+    listNovelSkips,
+    addNovelSkips,
+    removeNovelSkips
+  })
+  /* 换源：校验新目录页后替换并增量补章（失败原因直接返回给详情弹窗展示） */
+  ipcMain.handle('novel:changeSource', async (_e, bookId: number, tocUrl: string) => {
+    const r = await changeNovelSource(bookId, tocUrl)
+    if (r.ok) {
+      mainWindow?.webContents.send('shelf:changed')
+      mainWindow?.webContents.send('sync-log:changed')
+    }
+    return r
+  })
+  /* 手动换源：先预览（自动匹配 + 建议落位），用户逐章确认后再按计划补抓 */
+  ipcMain.handle('novel:previewSource', async (_e, bookId: number, tocUrl: string) => previewNovelSource(bookId, tocUrl))
+  ipcMain.handle('novel:applySource', async (_e, bookId: number, tocUrl: string, plan: SourceApplyPlan) => {
+    const r = await applyNovelSource(bookId, tocUrl, plan)
+    if (r.ok) {
+      mainWindow?.webContents.send('shelf:changed')
+      mainWindow?.webContents.send('sync-log:changed')
+    }
+    return r
   })
   /* 小说抓取进度：推给阅读页 + 写入订阅页「同步记录」（唯一活条目带实时进度） */
   const novelLive = new Set<number>()

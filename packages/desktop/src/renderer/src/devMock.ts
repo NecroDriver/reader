@@ -38,6 +38,7 @@ const pullLogs: {
   error?: string
   empty?: boolean
   note?: string
+  detail?: string
   kind?: 'novel'
   bookId?: number
   running?: boolean
@@ -294,7 +295,12 @@ function openBook(id: number): OpenedBook | null {
 }
 
 /** 模拟「更新全部小说」：检查在线书（format NOVEL），1.8s 后返回新增章节数并写同步记录 */
-async function mockUpdateAllNovels(): Promise<{ checked: number; updatedBooks: number; addedChapters: number }> {
+async function mockUpdateAllNovels(): Promise<{
+  checked: number
+  updatedBooks: number
+  addedChapters: number
+  sources: { id: number; title: string; siteUpdatedAt: string }[]
+}> {
   const online = shelf().books.filter((b) => b.format === 'NOVEL')
   await new Promise((r) => setTimeout(r, 1800))
   const d = new Date()
@@ -314,17 +320,19 @@ async function mockUpdateAllNovels(): Promise<{ checked: number; updatedBooks: n
   }
   if (pullLogs.length > 30) pullLogs.length = 30
   /* 与主进程 logUpdateAllResult 对齐：手动「更新全部」留汇总行 */
+  const sources = online.map((b, i) => ({ id: b.id, title: b.title, siteUpdatedAt: i % 2 ? '2026-11-12' : '2026-11-16' }))
   const note =
     online.length === 0
       ? '没有在线小说'
       : added > 0
         ? `${online.length} 本有更新 · 新增 ${added} 章`
         : `已检查 ${online.length} 本 · 无新章节`
-  pullLogs.unshift({ at, name: '更新全部', added, ok: true, note })
+  const detail = added === 0 && online.length > 0 ? `书源更新：${sources.map((s) => `${s.title} ${s.siteUpdatedAt.slice(5)}`).join(' · ')}` : undefined
+  pullLogs.unshift({ at, name: '更新全部', added, ok: true, note, detail })
   if (pullLogs.length > 30) pullLogs.length = 30
   syncLogListeners.forEach((cb) => cb())
   mockShelfListeners.forEach((cb) => cb())
-  return { checked: online.length, updatedBooks: added > 0 ? online.length : 0, addedChapters: added }
+  return { checked: online.length, updatedBooks: added > 0 ? online.length : 0, addedChapters: added, sources }
 }
 
 export function setupDevMock(): void {
@@ -426,7 +434,8 @@ export function setupDevMock(): void {
     getBookDetail: (bookId: number) => {
       const b = shelf().books.find((x) => x.id === bookId)
       if (!b) return Promise.resolve(null)
-      const tocUrl = bookId === 301 ? 'https://example.com/novel/mozhi-paper' : ''
+      const tocUrl =
+        bookId === 301 ? (mockBookEdits.get(301)?.downloadUrl ?? 'https://example.com/novel/mozhi-paper') : ''
       const chapterCount =
         bookId === 301
           ? novelChapters.filter((c) => !c.deleted).length
@@ -449,8 +458,48 @@ export function setupDevMock(): void {
         currentChapter: b.currentChapter,
         chapterCount,
         readChapters: b.readChapters,
-        createdAt: '2026-11-20 10:24'
+        createdAt: '2026-11-20 10:24',
+        siteUpdatedAt: tocUrl ? '2026-11-12 22:56' : ''
       })
+    },
+    /* 模拟换源：非 http 开头拒绝，其余 1.2s 后「成功」补 9 章 */
+    changeNovelSource: async (bookId: number, tocUrl: string) => {
+      if (!/^https?:\/\//.test(tocUrl.trim())) return { ok: false, error: '请输入 http(s) 开头的目录页地址' }
+      await new Promise((r) => setTimeout(r, 1200))
+      const cur = mockBookEdits.get(bookId) ?? {}
+      mockBookEdits.set(bookId, { ...cur, downloadUrl: tocUrl.trim() })
+      return { ok: true, title: '墨纸', chapters: 870, todo: 9 }
+    },
+    /* 模拟手动换源预览：3 章待补，其中 1 章建议插到「第101章」之前 */
+    previewNovelSource: async (_bookId: number, tocUrl: string) => {
+      if (!/^https?:\/\//.test(tocUrl.trim())) {
+        return { ok: false, error: '请输入 http(s) 开头的目录页地址', tocCount: 0, matched: 0, siteUpdatedAt: '', coverUrl: '', items: [], library: [] }
+      }
+      await new Promise((r) => setTimeout(r, 800))
+      return {
+        ok: true,
+        title: '墨纸',
+        tocCount: 870,
+        matched: 867,
+        siteUpdatedAt: '2026-12-04 22:10',
+        coverUrl: '',
+        items: [
+          { url: 'https://demo.local/read/101-2', title: '第101章 纸条', at: 101, prevTitle: '第100章 名与利', nextTitle: '第102章 赌命', skipped: false },
+          { url: 'https://demo.local/read/869', title: '第869章 夜谈', at: null, prevTitle: '第868章 旧事', nextTitle: '', skipped: false },
+          { url: 'https://demo.local/read/870', title: '第870章 请假条', at: null, prevTitle: '第869章 夜谈', nextTitle: '', skipped: true }
+        ],
+        library: [
+          { idx: 1, title: '第1章 归零' },
+          { idx: 100, title: '第100章 名与利' },
+          { idx: 101, title: '第102章 赌命' },
+          { idx: 102, title: '第103章 竹屋' }
+        ]
+      }
+    },
+    applyNovelSource: async (bookId: number, tocUrl: string, plan: { items: { url: string; at: number | null }[]; skip: string[] }) => {
+      const cur = mockBookEdits.get(bookId) ?? {}
+      mockBookEdits.set(bookId, { ...cur, downloadUrl: tocUrl.trim() })
+      return { ok: true, title: '墨纸', chapters: 870, todo: plan.items.length }
     },
     updateBook: (bookId: number, patch: { title?: string; author?: string; downloadUrl?: string }) => {
       const cur = mockBookEdits.get(bookId) ?? {}

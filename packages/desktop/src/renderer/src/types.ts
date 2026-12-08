@@ -32,6 +32,8 @@ export interface BookDetail {
   chapterCount: number
   readChapters: number
   createdAt: string
+  /** 在线小说：目录页标示的站点更新时间（'' 表示没写/非在线小说） */
+  siteUpdatedAt: string
 }
 export interface OpenedBook {
   id: number
@@ -52,6 +54,33 @@ export interface NovelJobState {
   currentTitle: string
   error?: string
 }
+/** 换源预览里的一个待补章：at = 建议插到库里第几章之前（null = 追加到末尾） */
+export interface SourcePlanItem {
+  url: string
+  title: string
+  at: number | null
+  prevTitle: string
+  nextTitle: string
+  /** 以前换源时被取消勾选过（这次默认仍不勾） */
+  skipped: boolean
+}
+/** 换源预览：新目录 + 自动匹配出的补抓清单 + 库里现有章节 */
+export interface SourcePreview {
+  ok: boolean
+  error?: string
+  title?: string
+  tocCount: number
+  matched: number
+  siteUpdatedAt: string
+  coverUrl: string
+  items: SourcePlanItem[]
+  library: { idx: number; title: string }[]
+}
+/** 用户确认后的换源计划：items = 要补抓的章及落位；skip = 取消勾选、以后也不再补的目录地址 */
+export interface SourceApplyPlan {
+  items: { url: string; at: number | null }[]
+  skip: string[]
+}
 export interface PullLogEntry {
   at: string
   name: string
@@ -62,6 +91,8 @@ export interface PullLogEntry {
   empty?: boolean
   /** 自定义结果文案（「更新全部」汇总行等） */
   note?: string
+  /** 汇总行副文案（「无新章节」时列各书源更新时间） */
+  detail?: string
   /** 小说抓取任务（订阅页「同步记录」里展示实时进度） */
   kind?: 'novel'
   bookId?: number

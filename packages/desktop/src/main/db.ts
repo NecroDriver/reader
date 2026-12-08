@@ -223,6 +223,21 @@ function migrate(d: Database.Database): void {
       created_at REAL NOT NULL DEFAULT 0
     );
   `)
+  /* 目录页标示的站点更新时间（YYYY-MM-DD HH:mm）：「无新章节」时区分站点停更还是没拉到 */
+  const nsCols = d.prepare('PRAGMA table_info(novel_sources)').all() as { name: string }[]
+  if (!nsCols.some((c) => c.name === 'site_updated_at')) {
+    d.exec("ALTER TABLE novel_sources ADD COLUMN site_updated_at TEXT NOT NULL DEFAULT ''")
+  }
+  /* 手动换源时用户取消勾选的目录条目：以后「更新全部」不再把它们当新章补回来 */
+  d.exec(`
+    CREATE TABLE IF NOT EXISTS novel_skips (
+      book_id INTEGER NOT NULL,
+      url TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      created_at REAL NOT NULL DEFAULT 0,
+      PRIMARY KEY (book_id, url)
+    );
+  `)
 
   /* 设备同步（v2.2 M-B）：sync_uuid 跨端身份、updated_at 行级版本、chapters_rev 章节集版本、删除墓碑 */
   const syncCols = d.prepare('PRAGMA table_info(books)').all() as { name: string }[]
@@ -528,6 +543,7 @@ export function deleteBook(id: number): void {
     }
     d.prepare('DELETE FROM chapters WHERE book_id = ?').run(id)
     d.prepare('DELETE FROM novel_sources WHERE book_id = ?').run(id)
+    d.prepare('DELETE FROM novel_skips WHERE book_id = ?').run(id)
     d.prepare('DELETE FROM books WHERE id = ?').run(id)
   })()
 }
@@ -648,6 +664,8 @@ export interface PullLogEntry {
   empty?: boolean
   /** 自定义结果文案（「更新全部」汇总行等） */
   note?: string
+  /** 汇总行的副文案（「无新章节」时列各书源更新时间，区分站点停更与没拉到） */
+  detail?: string
   /** 小说抓取任务（订阅页「同步记录」里展示实时进度） */
   kind?: 'novel'
   bookId?: number
@@ -689,14 +707,22 @@ function logStamp(d = new Date()): string {
 }
 
 /** 「更新全部」完成后的汇总行（手动触发可见；启动时自动更新不记录，防噪音） */
-export function logUpdateAllResult(r: { checked: number; updatedBooks: number; addedChapters: number }): void {
+export function logUpdateAllResult(
+  r: { checked: number; updatedBooks: number; addedChapters: number; sources?: { title: string; siteUpdatedAt: string }[] }
+): void {
   const note =
     r.checked === 0
       ? '没有在线小说'
       : r.addedChapters > 0
         ? `${r.updatedBooks} 本有更新 · 新增 ${r.addedChapters} 章`
         : `已检查 ${r.checked} 本 · 无新章节`
-  addPullLog({ at: logStamp(), name: '更新全部', added: r.addedChapters, ok: true, note })
+  // 无新章节时附各书源目录页的更新时间（MM-DD）：让用户一眼看出是站点停更而不是应用没拉到
+  const stamps = (r.sources ?? []).filter((s) => s.siteUpdatedAt)
+  const detail =
+    r.checked > 0 && r.addedChapters === 0 && stamps.length > 0
+      ? `书源更新：${stamps.map((s) => `${s.title} ${s.siteUpdatedAt.slice(5, 10)}`).join(' · ')}`
+      : undefined
+  addPullLog({ at: logStamp(), name: '更新全部', added: r.addedChapters, ok: true, note, detail })
 }
 
 /** 小说抓取任务在同步记录里的唯一活条目（running/paused），没有则新建到最前 */
@@ -761,6 +787,8 @@ export interface NovelSourceRow {
   fetched: number
   total: number
   status: string
+  /** 目录页标示的站点更新时间 'YYYY-MM-DD HH:mm' / 'YYYY-MM-DD' / '' */
+  site_updated_at: string
 }
 
 /** 建小说书：books 加一条 format='NOVEL'，novel_sources 记录目录页 */
@@ -818,10 +846,61 @@ export function getNovelSource(bookId: number): NovelSourceRow | undefined {
     | undefined
 }
 
-export function listChapterUrls(bookId: number): { url: string; title: string; deleted: number; hasContent: number }[] {
+export function listChapterUrls(bookId: number): { idx: number; url: string; title: string; deleted: number; hasContent: number }[] {
   return getDb()
-    .prepare("SELECT url, title, deleted, CASE WHEN content != '' THEN 1 ELSE 0 END AS hasContent FROM chapters WHERE book_id = ?")
-    .all(bookId) as { url: string; title: string; deleted: number; hasContent: number }[]
+    .prepare(
+      "SELECT idx, url, title, deleted, CASE WHEN content != '' THEN 1 ELSE 0 END AS hasContent FROM chapters WHERE book_id = ?"
+    )
+    .all(bookId) as { idx: number; url: string; title: string; deleted: number; hasContent: number }[]
+}
+
+/** 目录页标示的站点更新时间落库（'' 表示站点没写） */
+export function setNovelSiteUpdatedAt(bookId: number, at: string): void {
+  if (!at) return
+  getDb().prepare('UPDATE novel_sources SET site_updated_at = ? WHERE book_id = ?').run(at, bookId)
+}
+
+export function getNovelSiteUpdatedAt(bookId: number): string {
+  const r = getDb().prepare('SELECT site_updated_at FROM novel_sources WHERE book_id = ?').get(bookId) as
+    | { site_updated_at: string }
+    | undefined
+  return r?.site_updated_at ?? ''
+}
+
+/** 换源：改目录地址并清空抓取游标，下一次 crawl 从头核对目录 */
+export function updateNovelTocUrl(bookId: number, tocUrl: string): void {
+  getDb()
+    .prepare("UPDATE novel_sources SET toc_url = ?, cursor_url = '', fetched = 0, total = 0, status = '' WHERE book_id = ?")
+    .run(tocUrl, bookId)
+}
+
+/** 换源时被用户取消勾选的目录条目地址 */
+export function listNovelSkips(bookId: number): string[] {
+  return (getDb().prepare('SELECT url FROM novel_skips WHERE book_id = ?').all(bookId) as { url: string }[]).map(
+    (r) => r.url
+  )
+}
+
+export function addNovelSkips(bookId: number, items: { url: string; title: string }[]): void {
+  if (!items.length) return
+  const d = getDb()
+  const tx = d.transaction(() => {
+    const ins = d.prepare(
+      'INSERT OR IGNORE INTO novel_skips (book_id, url, title, created_at) VALUES (?,?,?,?)'
+    )
+    for (const it of items) ins.run(bookId, it.url, it.title, Date.now())
+  })
+  tx()
+}
+
+export function removeNovelSkips(bookId: number, urls: string[]): void {
+  if (!urls.length) return
+  const d = getDb()
+  const tx = d.transaction(() => {
+    const del = d.prepare('DELETE FROM novel_skips WHERE book_id = ? AND url = ?')
+    for (const u of urls) del.run(bookId, u)
+  })
+  tx()
 }
 
 export function appendChapters(
@@ -1133,6 +1212,8 @@ export interface BookDetail {
   /** 已读章数（存活章中 idx <= current_chapter，与书架一致） */
   readChapters: number
   createdAt: string
+  /** 在线小说：目录页标示的站点更新时间（'' 表示没写/非在线小说） */
+  siteUpdatedAt: string
 }
 
 /** 详情聚合：books 行 + novel_sources.toc_url + 未删章计数 */
@@ -1141,8 +1222,8 @@ export function getBookDetail(bookId: number): BookDetail | null {
   const b = d.prepare('SELECT * FROM books WHERE id = ?').get(bookId) as BookRow | undefined
   if (!b) return null
   const ns = d
-    .prepare('SELECT toc_url FROM novel_sources WHERE book_id = ?')
-    .get(bookId) as { toc_url: string } | undefined
+    .prepare('SELECT toc_url, site_updated_at FROM novel_sources WHERE book_id = ?')
+    .get(bookId) as { toc_url: string; site_updated_at: string } | undefined
   const cc = d
     .prepare(
       'SELECT COUNT(*) AS n, SUM(idx <= ?) AS read FROM chapters WHERE book_id = ? AND deleted = 0'
@@ -1155,7 +1236,8 @@ export function getBookDetail(bookId: number): BookDetail | null {
     format: b.format,
     coverIdx: b.cover_idx,
     coverPath: b.cover_path,
-    downloadUrl: b.download_url || (ns ? ns.toc_url : ''),
+    // 在线小说的「下载地址」就是目录页（换源从这里改）；导入书才是原下载地址
+    downloadUrl: ns ? ns.toc_url : b.download_url,
     originPath: b.origin_path,
     tocUrl: ns ? ns.toc_url : '',
     progress: b.progress,
@@ -1164,7 +1246,8 @@ export function getBookDetail(bookId: number): BookDetail | null {
     currentChapter: b.current_chapter,
     chapterCount: cc.n,
     readChapters: Number(cc.read ?? 0),
-    createdAt: b.created_at
+    createdAt: b.created_at,
+    siteUpdatedAt: ns?.site_updated_at ?? ''
   }
 }
 

@@ -848,6 +848,9 @@ body.dropping .drop-overlay { display: flex; }
 .pull-log-row.legacy .pull-log-name,
 .pull-log-row.legacy .pull-log-at { color: var(--muted); font-weight: 400; }
 .pull-log-row.legacy .pull-log-res { font-style: italic; }
+/* 「无新章节」汇总行的副文案：各书源更新时间，换行铺满 */
+.pull-log-row.legacy { flex-wrap: wrap; }
+.pull-log-sub { flex-basis: 100%; color: var(--muted); font-size: 12px; line-height: 1.5; word-break: break-all; }
 /* 小说抓取：记录行内联进度条 */
 .pull-log-res.novel-live { display: inline-flex; align-items: center; gap: 8px; }
 .pull-log-track {
@@ -1093,6 +1096,49 @@ body.dropping .drop-overlay { display: flex; }
 
 .detail-form { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .detail-form .form-row { margin: 0; }
+
+/* 换源确认（手动匹配章节位置）：更宽的对话框 + 可滚动的补抓清单 */
+.dialog-wide { width: min(760px, calc(100vw - 64px)); }
+.align-body {
+  display: flex; flex-direction: column; gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  overflow-y: auto; min-height: 0;
+}
+.align-summary { margin: 0; font-size: 12.5px; color: var(--ink-2); line-height: 1.7; }
+.align-summary b { color: var(--ink); font-weight: 600; }
+.align-summary .align-count { color: var(--seal-ink); }
+.align-tools { display: flex; align-items: center; gap: var(--sp-3); }
+.align-tools-label { flex: 0 0 auto; font-size: 11.5px; color: var(--muted); letter-spacing: .1em; }
+.align-bulk { flex: 1; min-width: 0; font-size: 12.5px; }
+.align-list {
+  list-style: none; margin: 0; padding: 0;
+  max-height: 42vh; overflow-y: auto;
+  border: 1px solid var(--line); border-radius: var(--r);
+}
+.align-list:empty { display: none; }
+.align-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; gap: var(--sp-3);
+  padding: 7px var(--sp-3);
+  border-bottom: 1px dashed var(--line);
+  transition: opacity var(--t) var(--ease);
+}
+.align-row:last-child { border-bottom: none; }
+.align-row.off { opacity: .5; }
+.align-check { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; cursor: pointer; }
+.align-check input { flex: 0 0 auto; accent-color: var(--seal); }
+.align-title {
+  min-width: 0; font-size: 12.5px; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.align-pos { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.align-tag {
+  margin-right: 6px; padding: 0 6px;
+  border: 1px solid var(--line-strong); border-radius: 999px;
+  font-size: 10.5px; font-style: normal; color: var(--muted);
+}
+.align-edit:disabled { opacity: .4; cursor: default; }
+.align-pick { max-width: 300px; font-size: 12px; }
 .detail-meta {
   margin: var(--sp-2) 0 0; padding: var(--sp-3) 0 0;
   border-top: 1px dashed var(--line);
@@ -1104,6 +1150,8 @@ body.dropping .drop-overlay { display: flex; }
   letter-spacing: .1em; text-align: right;
 }
 .meta-line dd { margin: 0; font-size: 12.5px; color: var(--ink); min-width: 0; }
+/* 书源长时间没更新：朱色弱提示 */
+.meta-warn { color: var(--seal-ink); font-size: 12px; }
 .src-badge {
   display: inline-block; padding: 1px 8px;
   border: 1px solid var(--seal); border-radius: 999px;

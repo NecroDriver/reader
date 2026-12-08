@@ -394,12 +394,16 @@ function LibraryAppInner({ onLogout }: { onLogout: () => void }) {
     setUpdatingAll(true)
     try {
       const r = await window.mozhi.updateAllNovels()
+      // 无新章节时带上书源最近更新时间：让用户分清「站点停更」和「应用没拉到」
+      const stamps = r.sources.map((s) => s.siteUpdatedAt).filter(Boolean).sort()
+      const latestSrc = stamps.length ? stamps[stamps.length - 1] : ''
+      const srcHint = latestSrc && Date.now() - Date.parse(latestSrc.slice(0, 10)) > 7 * 86400_000 ? '（书源最近一次更新在一周前）' : ''
       pushToast(
         r.addedChapters > 0
           ? `更新完成 · ${r.updatedBooks} 本有更新 · 共新增 ${r.addedChapters} 章`
           : r.checked === 0
             ? '没有在线小说 — 先在「书源」页添加一本'
-            : `更新完成 · 已检查 ${r.checked} 本，暂无新章节`
+            : `更新完成 · 已检查 ${r.checked} 本，暂无新章节${latestSrc ? ` · 书源更新到 ${latestSrc.slice(0, 10)}` : ''}${srcHint}`
       )
       reloadShelf()
       window.mozhi?.getPullLogs().then((logs) => setPullLogs(logs))
@@ -1404,6 +1408,7 @@ function LibraryAppInner({ onLogout }: { onLogout: () => void }) {
                             ? l.note ?? (l.added > 0 ? `新增 ${l.added} 篇` : '无新内容')
                             : `失败：${l.error?.slice(0, 40) ?? '未知错误'}`}
                         </span>
+                        {l.ok && l.detail && <span className="pull-log-sub">{l.detail}</span>}
                       </li>
                     )
                   )}
